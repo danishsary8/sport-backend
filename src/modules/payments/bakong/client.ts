@@ -29,6 +29,11 @@ export interface BakongTestResult {
   detail: string;
 }
 
+/** A daily check counter: take() adds one and returns the new count, or null when the limit is reached. */
+export interface BakongCounter {
+  take(day: string, limit: number): Promise<number | null>;
+}
+
 export const BAKONG_CHECK_PATH = '/v1/check_transaction_by_md5';
 /** responseCode 0: found (paid). 1: no such transaction yet (not paid). Anything else: an error. */
 const FOUND = 0;
@@ -72,19 +77,33 @@ export class BakongProvider implements PaymentProvider {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  /** Checks used today (in this server), so the shop stops before Bakong's daily limit instead of being refused all day. */
+  /** Checks used today, so the shop stops before Bakong's daily limit instead of being refused all day. */
   private used = { day: '', count: 0 };
+  /** Where the count is kept (the database in the app, so a restart does not reset it); memory when unset. */
+  private counter: BakongCounter | null = null;
+
+  /** Keeps the daily count somewhere that survives restarts (see dbBakongCounter). */
+  useCounter(counter: BakongCounter): this {
+    this.counter = counter;
+    return this;
+  }
 
   /** Counts one check; false when today's budget is used up. */
-  private spend(): boolean {
+  private async spend(): Promise<boolean> {
     const day = phnomPenhDay(this.now());
+    const limit = this.cfg.dailyLimit ?? 90;
+    if (this.counter) {
+      const used = await this.counter.take(day, limit);
+      this.used = { day, count: used ?? limit };
+      return used !== null;
+    }
     if (this.used.day !== day) this.used = { day, count: 0 };
-    if (this.used.count >= (this.cfg.dailyLimit ?? 90)) return false;
+    if (this.used.count >= limit) return false;
     this.used.count += 1;
     return true;
   }
 
-  /** How many checks are left today. */
+  /** How many checks are left today (as last seen by this server). */
   checksLeft(): number {
     const day = phnomPenhDay(this.now());
     return Math.max(0, (this.cfg.dailyLimit ?? 90) - (this.used.day === day ? this.used.count : 0));
@@ -120,7 +139,7 @@ export class BakongProvider implements PaymentProvider {
     const md5 = md5Of(ref);
     // No md5 means no QR was ever made for this attempt (it failed before Bakong): nothing can have been paid.
     if (!md5) return { status: 'pending', amountCents: null, raw: null };
-    if (!this.spend()) throw providerError(`Daily Bakong check budget used (${this.cfg.dailyLimit ?? 90}); checks start again at midnight Phnom Penh time. Give this project its own token, or confirm payments by hand.`);
+    if (!(await this.spend())) throw providerError(`Daily Bakong check budget used (${this.cfg.dailyLimit ?? 90}); checks start again at midnight Phnom Penh time. Give this project its own token, or confirm payments by hand.`);
 
     let res: Response;
     try {
@@ -168,7 +187,7 @@ export class BakongProvider implements PaymentProvider {
    * "Test Bakong connection" button, so the owner sees why payments do not confirm without reading logs.
    */
   async testConnection(): Promise<BakongTestResult> {
-    if (!this.spend()) return { status: 'rate_limited', detail: `This server used its ${this.cfg.dailyLimit ?? 90} Bakong checks for today. Checks start again at midnight Phnom Penh time.` };
+    if (!(await this.spend())) return { status: 'rate_limited', detail: `This server used its ${this.cfg.dailyLimit ?? 90} Bakong checks for today. Checks start again at midnight Phnom Penh time.` };
     let res: Response;
     try {
       res = await this.fetchImpl(`${this.cfg.apiUrl}${BAKONG_CHECK_PATH}`, {

@@ -14,6 +14,7 @@ import { telegramNotifier } from './modules/notifications/telegram.js';
 import { createPaymentProvider } from './modules/payments/provider.js';
 import { BakongProvider } from './modules/payments/bakong/client.js';
 import { dbBakongCounter } from './modules/payments/bakong/counter.js';
+import { telegramBot, webhookSecret } from './modules/notifications/customerTelegram.js';
 
 const SHUTDOWN_GRACE_MS = 10_000;
 
@@ -48,7 +49,15 @@ export async function start(env: NodeJS.ProcessEnv = process.env, hooks: { onDat
     telegram: telegramNotifier({ botToken: config.telegramBotToken, chatId: config.telegramChatId }),
     email: resendNotifier({ apiKey: config.resendApiKey, from: config.notificationFromEmail }),
   };
-  const app = createApp({ config, logger, db: database, identity, payments, notifiers });
+  const bot = config.telegramBotToken ? telegramBot(config.telegramBotToken) : null;
+  const app = createApp({ config, logger, db: database, identity, payments, notifiers, telegramBot: bot });
+  // Customers' "Get updates on Telegram": Telegram must know where to send /start messages (needs a public https URL).
+  if (bot && config.publicApiUrl.startsWith('https://')) {
+    bot
+      .setWebhook(`${config.publicApiUrl}/v1/webhooks/telegram`, webhookSecret(config.cookieSecret))
+      .then(() => logger.info('Telegram bot webhook set: customers can get order updates'))
+      .catch((err: unknown) => logger.warn({ err: err instanceof Error ? err.message : String(err) }, 'Telegram bot webhook not set'));
+  }
 
   const server = app.listen(config.port, '0.0.0.0');
   try {

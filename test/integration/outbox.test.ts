@@ -40,6 +40,25 @@ describe('notification outbox', () => {
     ]);
   });
 
+  it("also sends payment and status updates to the customer's Telegram, written for the customer", async () => {
+    await q("update orders set telegram_chat_id = '777' where id = $1", [orderId]);
+    await enqueueOrderNotifications(database.db, 'payment_received', orderId);
+    await enqueueOrderNotifications(database.db, 'status_changed', orderId);
+    expect((await rows()).map((r) => [r.channel, r.recipient, r.template])).toEqual([
+      ['telegram', 'ops', 'payment_received'],
+      ['email', 'dara@example.com', 'payment_received'],
+      ['telegram', '777', 'payment_received'],
+      ['email', 'dara@example.com', 'status_changed'],
+      ['telegram', '777', 'status_changed'],
+    ]);
+    const telegram = new FakeNotifier('telegram');
+    await processOutbox(database.db, { telegram, email: new FakeNotifier('email') }, new Date());
+    const toCustomer = telegram.sent.filter((m) => m.to === '777').map((m) => m.text);
+    expect(toCustomer[0]).toMatch(/^Hi Dara,\nWe received your payment of \$52\.50/);
+    expect(toCustomer[1]).toContain('Your order is confirmed and being prepared.');
+    expect(telegram.sent.find((m) => m.to === 'ops')!.text).toMatch(/^✅ Paid SC-2611-OUTBX/);
+  });
+
   it('sends pending messages', async () => {
     await enqueueOrderNotifications(database.db, 'payment_received', orderId);
     const telegram = new FakeNotifier('telegram');

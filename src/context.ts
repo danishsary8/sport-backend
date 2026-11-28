@@ -1,5 +1,6 @@
 import type { RequestHandler } from 'express';
 import type { Config } from './config/env.js';
+import type { TelegramBot } from './modules/notifications/customerTelegram.js';
 import type { Database } from './db/client.js';
 import type { IdentityProvider } from './lib/identity.js';
 import type { Logger } from './lib/logger.js';
@@ -20,6 +21,8 @@ export interface AppContext {
   bootstrapAdmins: BootstrapAdmins;
   payments: PaymentProvider;
   notifiers: { telegram: Notifier; email: Notifier };
+  /** The shop's Telegram bot, for customers' order updates; null without TELEGRAM_BOT_TOKEN. */
+  telegramBot: TelegramBot | null;
   /** Downloads photos from web links (CSV import). */
   imageFetcher: ImageFetcher;
   /** Reads a shopper's search words into filters; null when no ANTHROPIC_API_KEY is set. */

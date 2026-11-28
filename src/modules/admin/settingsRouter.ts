@@ -33,6 +33,8 @@ export const OPERATIONAL_SETTINGS = {
     .refine((r) => r.refundDays <= r.exchangeDays, { message: 'The refund window cannot be longer than the exchange window', path: ['refundDays'] }),
   /** Prices end in .90 ($12 → $11.90) when on; off saves prices exactly as typed. */
   price_rounding: z.strictObject({ endInNinety: z.boolean() }),
+  /** Telegram alert when a size has this many or fewer left (0 = off). */
+  low_stock_alert: z.strictObject({ units: z.number().int().min(0).max(50) }),
   size_guides: z.record(z.string().regex(/^[a-z0-9-]{1,40}$/), sizeGuide),
 } as const;
 

@@ -127,6 +127,13 @@
       "when": 1795842268805,
       "tag": "0017_prices_end_in_90",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795887880599,
+      "tag": "0018_order_telegram_chat",
+      "breakpoints": true
     }
   ]
 }

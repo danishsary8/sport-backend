@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 const BODYLESS = new Set([
   "delete '/me'",
   "post '/admin/settings/bakong-test'",
+  // Telegram's own update JSON, checked by its secret header and read field by field.
+  "post '/webhooks/telegram'",
   "delete '/me/addresses/:id'",
   "post '/me/addresses/:id/default'",
   "put '/me/wishlist/:product'",

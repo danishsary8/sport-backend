@@ -28,6 +28,7 @@ import { cartRouter } from './modules/cart/router.js';
 import { catalogRouter } from './modules/catalog/router.js';
 import { checkoutRouter } from './modules/checkout/router.js';
 import { orderPaymentsRouter, WEBHOOK_BODY_LIMIT, webhookRouter } from './modules/payments/router.js';
+import { customerTelegramRouter, telegramBot, type TelegramBot } from './modules/notifications/customerTelegram.js';
 import { customerOrdersRouter } from './modules/orders/customerRouter.js';
 import { adminOrdersRouter } from './modules/orders/adminRouter.js';
 import { rmaRouter } from './modules/rma/router.js';
@@ -66,6 +67,8 @@ export interface AppDeps {
   payments?: PaymentProvider;
   /** Defaults to Telegram/Resend from config (unconfigured channels report configured: false). */
   notifiers?: { telegram: Notifier; email: Notifier };
+  /** Defaults to the bot of TELEGRAM_BOT_TOKEN, or none. */
+  telegramBot?: TelegramBot | null;
   /** Defaults to the real https downloader (public addresses only). */
   imageFetcher?: ImageFetcher;
   /** Defaults to Claude when ANTHROPIC_API_KEY is set, otherwise off (null). */
@@ -151,6 +154,7 @@ export function createApp(deps: AppDeps): express.Express {
       telegram: telegramNotifier({ botToken: config.telegramBotToken, chatId: config.telegramChatId }),
       email: resendNotifier({ apiKey: config.resendApiKey, from: config.notificationFromEmail }),
     },
+    telegramBot: deps.telegramBot !== undefined ? deps.telegramBot : config.telegramBotToken ? telegramBot(config.telegramBotToken) : null,
     routeLimits: deps.rateLimit?.routes ?? deps.rateLimit?.enabled !== false,
     rateLimitStore: deps.rateLimitStore,
   });
@@ -166,6 +170,7 @@ export function createApp(deps: AppDeps): express.Express {
   v1.use(checkoutRouter(ctx));
   v1.use(customerOrdersRouter(ctx));
   v1.use(orderPaymentsRouter(ctx));
+  v1.use(customerTelegramRouter(ctx));
   const dev = devPaymentsRouter(ctx);
   if (dev) v1.use(dev);
   unlimited.use(webhookRouter(ctx));

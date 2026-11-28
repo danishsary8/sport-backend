@@ -82,6 +82,8 @@ export const orders = pgTable(
     contactPhoneE164: text('contact_phone_e164').notNull(),
     contactEmail: text('contact_email'),
     contactChannel: text('contact_channel').$type<ContactChannel>().notNull(),
+    /** Telegram chat of the customer who tapped "Get updates on Telegram" for this order (they started the shop's bot). */
+    telegramChatId: text('telegram_chat_id'),
     fulfillment: text('fulfillment').$type<Fulfillment>().notNull(),
     pickupBranchId: text('pickup_branch_id').references(() => branches.id),
     shipAddress: jsonb('ship_address').$type<ShipAddressSnapshot>(),

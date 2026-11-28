@@ -8,6 +8,7 @@ import { enqueueOrderNotifications, processOutbox } from '../modules/notificatio
 import { recordEvent } from '../modules/orders/events.js';
 import { assertTransition } from '../modules/orders/statusMachine.js';
 import { refreshPayment } from '../modules/payments/check.js';
+import { checkLowStock } from './lowStock.js';
 import { applyProviderResult } from '../modules/payments/confirm.js';
 import type { PaymentProvider } from '../modules/payments/provider.js';
 import { releaseAllocations } from '../modules/stock/locking.js';
@@ -18,6 +19,9 @@ const GUEST_CART_DAYS = 60;
 export const UNUSED_MEDIA_HOURS = 24;
 const MEDIA_CLEANUP_EVERY_MS = 60 * 60 * 1000;
 let lastMediaCleanup = 0;
+/** Low-stock alerts are checked every 15 minutes. */
+const LOW_STOCK_EVERY_MS = 15 * 60 * 1000;
+let lastLowStock = 0;
 
 /**
  * Deletes uploaded photos older than UNUSED_MEDIA_HOURS that nothing points at: no product photo, brand logo
@@ -233,6 +237,15 @@ export async function sweepOnce(input: SweepDeps & { shouldStop?: () => boolean 
       }
 
       // Unsaved uploads: hourly, as it reads every order line's photo.
+      if (now.getTime() - lastLowStock >= LOW_STOCK_EVERY_MS) {
+        try {
+          await checkLowStock(db);
+          lastLowStock = now.getTime();
+        } catch (error) {
+          deps.logger.error({ err: safeError(error) }, 'Sweeper: low-stock check failed');
+        }
+      }
+
       if (now.getTime() - lastMediaCleanup >= MEDIA_CLEANUP_EVERY_MS) {
         try {
           result.mediaDeleted = await cleanupUnusedMedia(deps.database, now);

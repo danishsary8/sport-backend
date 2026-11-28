@@ -1,4 +1,4 @@
-export type Template = 'order_placed' | 'payment_received' | 'status_changed' | 'needs_refund' | 'payment_unverified' | 'rma_requested' | 'rma_decided' | 'question_received';
+export type Template = 'order_placed' | 'payment_received' | 'status_changed' | 'needs_refund' | 'payment_unverified' | 'rma_requested' | 'rma_decided' | 'question_received' | 'low_stock';
 
 export interface OrderNotice {
   number: string;
@@ -15,6 +15,8 @@ export interface OrderNotice {
   paidCents?: number;
   rma?: { number: string; resolution: string; status: string; refundCents: number; decisionNote: string | null; itemCount: number };
   question?: { productName: string; authorName: string; text: string };
+  /** Sizes that are running out (low_stock). */
+  lowStock?: { name: string; size: string; left: number }[];
 }
 
 export function escapeHtml(input: string): string {
@@ -37,8 +39,12 @@ const STATUS_COPY: Record<string, string> = {
   expired: 'Your order expired because payment was not received in time.',
 };
 
-/** Plain, short messages; HTML is escaped and only used for email. */
-export function render(template: Template, n: OrderNotice, channel: 'telegram' | 'email'): { subject: string; text: string; html?: string } {
+/**
+ * Plain, short messages; HTML is escaped and only used for email. `audience` is who reads it: the shop's own
+ * Telegram chat ('ops'), or the customer (email, or their Telegram chat after "Get updates on Telegram").
+ */
+export function render(template: Template, n: OrderNotice, channel: 'telegram' | 'email', audience: 'ops' | 'customer' = channel === 'email' ? 'customer' : 'ops'): { subject: string; text: string; html?: string } {
+  const customer = audience === 'customer';
   let subject: string;
   let lines: string[];
   switch (template) {
@@ -52,9 +58,9 @@ export function render(template: Template, n: OrderNotice, channel: 'telegram' |
       ];
       break;
     case 'payment_received':
-      subject = channel === 'email' ? `Payment received for order ${n.number}` : `Paid: ${n.number}`;
+      subject = customer ? `Payment received for order ${n.number}` : `Paid: ${n.number}`;
       lines =
-        channel === 'email'
+        customer
           ? [`Hi ${n.contactName},`, `We received your payment of ${usd(n.totalCents)} for order ${n.number}.`, ...itemLines(n), 'We will contact you when it is on its way.']
           : [`✅ Paid ${n.number}: ${usd(n.totalCents)} · ${n.fulfillment}`, `Contact: ${n.contactName} ${n.contactPhone} via ${n.contactChannel}`, ...itemLines(n)];
       break;
@@ -86,6 +92,12 @@ export function render(template: Template, n: OrderNotice, channel: 'telegram' |
       const qn = n.question!;
       subject = `New question: ${qn.productName}`;
       lines = [`❓ New product question on ${qn.productName} from ${qn.authorName}:`, qn.text, 'Answer it in the admin area.'];
+      break;
+    }
+    case 'low_stock': {
+      const list = n.lowStock ?? [];
+      subject = `Low stock: ${list.length} size(s)`;
+      lines = [`📦 Running low (${list.length}):`, ...list.map((i) => `• ${i.name} (${i.size}): ${i.left} left`), 'Restock in Admin → Stock.'];
       break;
     }
     case 'payment_unverified':

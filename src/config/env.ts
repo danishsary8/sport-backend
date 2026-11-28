@@ -57,6 +57,8 @@ export interface BakongSettings {
   merchantName: string;
   merchantCity: string;
   apiUrl: string;
+  /** Bakong allows 100 checks a day per token: stop before that (default 90). */
+  dailyLimit?: number;
 }
 
 export class ConfigError extends Error {
@@ -146,6 +148,7 @@ const envSchema = z
     BAKONG_MERCHANT_NAME: optionalText.pipe(z.string().regex(/^[\x20-\x7E]+$/, 'must be plain English letters, numbers and spaces').max(25).optional()),
     BAKONG_MERCHANT_CITY: optionalText.pipe(z.string().regex(/^[\x20-\x7E]+$/, 'must be plain English letters, numbers and spaces').max(15).optional()),
     BAKONG_API_URL: optionalText.pipe(z.string().url().optional()),
+    BAKONG_DAILY_LIMIT: optionalText.transform((v) => (v === undefined ? undefined : Number(v))).pipe(z.number().int().min(1).max(100000).optional()),
     PUBLIC_API_URL: z.string().trim().url().optional(),
     /** Set by Render on every service: used when PUBLIC_API_URL is not set. */
     RENDER_EXTERNAL_URL: z.string().trim().url().optional(),
@@ -256,6 +259,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
             merchantName: e.BAKONG_MERCHANT_NAME,
             merchantCity: e.BAKONG_MERCHANT_CITY ?? 'Phnom Penh',
             apiUrl: (e.BAKONG_API_URL ?? 'https://api-bakong.nbc.gov.kh').replace(/\/+$/, ''),
+            dailyLimit: e.BAKONG_DAILY_LIMIT ?? 90,
           }
         : undefined,
     paymentsCashOnly: e.PAYMENT_METHODS_CASH_ONLY ?? false,

@@ -115,6 +115,19 @@ describe('createPaymentProvider with Bakong', () => {
     await expect(new BakongProvider(cfg, fetchImpl, () => now).checkTransaction('x', { raw: { md5: 'a'.repeat(32) } })).rejects.toMatchObject({ details: { reason: expect.stringMatching(/refused the token/) } });
   });
 
+  it('stops before the daily limit, and says so when Bakong reports it', async () => {
+    const { calls, fetchImpl } = api({ responseCode: 1, errorCode: 3, responseMessage: 'Transaction could not be found' });
+    const provider = new BakongProvider({ ...cfg, dailyLimit: 2 }, fetchImpl, () => now);
+    const ref = { raw: { md5: 'a'.repeat(32) } };
+    await provider.checkTransaction('x', ref);
+    await provider.checkTransaction('x', ref);
+    await expect(provider.checkTransaction('x', ref)).rejects.toMatchObject({ details: { reason: expect.stringMatching(/Daily Bakong check budget/) } });
+    expect(calls).toHaveLength(2);
+    const limited = new BakongProvider(cfg, api({ responseCode: 1, errorCode: 11, responseMessage: 'Daily request limit of 100 exceeded' }).fetchImpl, () => now);
+    await expect(limited.checkTransaction('x', ref)).rejects.toMatchObject({ details: { reason: expect.stringMatching(/daily limit reached/) } });
+    expect((await limited.testConnection()).status).toBe('rate_limited');
+  });
+
   describe('connection test (admin button)', () => {
     const run = async (answer: unknown, status = 200) => new BakongProvider(cfg, api(answer, status).fetchImpl, () => now).testConnection();
     it('says connected when Bakong answers "not found" for a QR never made', async () => {

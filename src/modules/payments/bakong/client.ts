@@ -20,6 +20,8 @@ export interface BakongConfig {
   merchantCity: string;
   /** https://api-bakong.nbc.gov.kh, or a relay in Cambodia if the API refuses requests from abroad. */
   apiUrl: string;
+  /** Checks allowed per Phnom Penh day. Bakong refuses a token after 100 a day, for the rest of the day. Default 90. */
+  dailyLimit?: number;
 }
 
 export interface BakongTestResult {
@@ -44,8 +46,16 @@ interface CheckAnswer {
 
 /** Bakong answers a bad or replaced token with responseCode 1 ("not found") and errorCode 6: never read that as "not paid". */
 function tokenRefused(body: CheckAnswer): boolean {
-  return Number(body.errorCode) === 6 || (typeof body.responseMessage === 'string' && /unauthori[sz]ed|token/i.test(body.responseMessage));
+  return Number(body.errorCode) === 6 || (typeof body.responseMessage === 'string' && /unauthori[sz]ed|token (?:is )?(?:invalid|expired)/i.test(body.responseMessage));
 }
+
+/** Bakong's answer when the token used its 100 checks for the day. */
+function limitReached(status: number, body: CheckAnswer | null): boolean {
+  return status === 429 || (typeof body?.responseMessage === 'string' && /limit|too many/i.test(body.responseMessage));
+}
+
+/** The day in Phnom Penh (UTC+7), when Bakong's daily count starts again. */
+const phnomPenhDay = (d: Date) => new Date(d.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
 
 function md5Of(ref: PaymentRef | undefined): string | null {
   const raw = ref?.raw as { md5?: unknown } | null | undefined;
@@ -61,6 +71,24 @@ export class BakongProvider implements PaymentProvider {
     private readonly fetchImpl: typeof fetch = fetch,
     private readonly now: () => Date = () => new Date(),
   ) {}
+
+  /** Checks used today (in this server), so the shop stops before Bakong's daily limit instead of being refused all day. */
+  private used = { day: '', count: 0 };
+
+  /** Counts one check; false when today's budget is used up. */
+  private spend(): boolean {
+    const day = phnomPenhDay(this.now());
+    if (this.used.day !== day) this.used = { day, count: 0 };
+    if (this.used.count >= (this.cfg.dailyLimit ?? 90)) return false;
+    this.used.count += 1;
+    return true;
+  }
+
+  /** How many checks are left today. */
+  checksLeft(): number {
+    const day = phnomPenhDay(this.now());
+    return Math.max(0, (this.cfg.dailyLimit ?? 90) - (this.used.day === day ? this.used.count : 0));
+  }
 
   async createTransaction(input: CreateTransactionInput): Promise<{ instructions: PaymentInstructions; raw: unknown }> {
     if (input.method !== 'aba_khqr') throw new AppError('payment_method_unavailable', 400, 'That payment method is not available for this order');
@@ -92,6 +120,7 @@ export class BakongProvider implements PaymentProvider {
     const md5 = md5Of(ref);
     // No md5 means no QR was ever made for this attempt (it failed before Bakong): nothing can have been paid.
     if (!md5) return { status: 'pending', amountCents: null, raw: null };
+    if (!this.spend()) throw providerError(`Daily Bakong check budget used (${this.cfg.dailyLimit ?? 90}); checks start again at midnight Phnom Penh time. Give this project its own token, or confirm payments by hand.`);
 
     let res: Response;
     try {
@@ -104,6 +133,7 @@ export class BakongProvider implements PaymentProvider {
     } catch (error) {
       throw providerError(`Could not reach Bakong: ${error instanceof Error ? error.message : 'network error'}`);
     }
+    if (res.status === 429) throw providerError('Bakong daily limit reached (HTTP 429): 100 checks a day per token. Another project may share this token.');
     // 401/403: the token expired or the API refused this server (it may only answer from Cambodia).
     if (!res.ok) throw providerError(`Bakong answered HTTP ${res.status}${res.status === 401 || res.status === 403 ? ' (expired token, or the API refused this server)' : ''}`);
     let body: CheckAnswer;
@@ -114,6 +144,7 @@ export class BakongProvider implements PaymentProvider {
     }
 
     const code = Number(body.responseCode);
+    if (limitReached(res.status, body)) throw providerError(`Bakong daily limit reached: ${String(body.responseMessage)}. 100 checks a day per token; another project may share this token.`);
     if (tokenRefused(body)) throw providerError(`Bakong refused the token (errorCode ${String(body.errorCode)}): renew BAKONG_TOKEN`);
     if (code === NOT_FOUND) return { status: 'pending', amountCents: null, raw: { responseCode: code } };
     if (code !== FOUND || !body.data) throw providerError(`Bakong answered responseCode ${String(body.responseCode)}${typeof body.responseMessage === 'string' && body.responseMessage ? `: ${body.responseMessage}` : ''}`);
@@ -137,6 +168,7 @@ export class BakongProvider implements PaymentProvider {
    * "Test Bakong connection" button, so the owner sees why payments do not confirm without reading logs.
    */
   async testConnection(): Promise<BakongTestResult> {
+    if (!this.spend()) return { status: 'rate_limited', detail: `This server used its ${this.cfg.dailyLimit ?? 90} Bakong checks for today. Checks start again at midnight Phnom Penh time.` };
     let res: Response;
     try {
       res = await this.fetchImpl(`${this.cfg.apiUrl}${BAKONG_CHECK_PATH}`, {
@@ -151,7 +183,7 @@ export class BakongProvider implements PaymentProvider {
     }
     if (res.status === 401) return { status: 'token_invalid', detail: 'Bakong refused the token (HTTP 401). It has expired or was replaced by a newer one.' };
     if (res.status === 403) return { status: 'blocked', detail: 'Bakong refused this server (HTTP 403). It may only answer servers in Cambodia.' };
-    if (res.status === 429) return { status: 'rate_limited', detail: 'Too many checks with this token (HTTP 429). Another project may be using the same token.' };
+    if (res.status === 429) return { status: 'rate_limited', detail: 'Bakong daily limit reached (HTTP 429): 100 checks a day per token. Another project may be using the same token.' };
     if (!res.ok) return { status: 'error', detail: `Bakong answered HTTP ${res.status}.` };
     let body: CheckAnswer;
     try {
@@ -161,8 +193,9 @@ export class BakongProvider implements PaymentProvider {
     }
     const code = Number(body.responseCode);
     const msg = typeof body.responseMessage === 'string' ? body.responseMessage : '';
+    if (limitReached(res.status, body)) return { status: 'rate_limited', detail: `Bakong daily limit reached: ${msg}. Bakong allows 100 checks a day per token; give each project its own token.` };
     if (tokenRefused(body)) return { status: 'token_invalid', detail: `Bakong refused the token: ${msg || 'unauthorized'}. Renew it at api-bakong.nbc.gov.kh (getting a new token cancels the old one, in every project that uses it).` };
-    if (code === NOT_FOUND || code === FOUND) return { status: 'ok', detail: `Connected. Payments to ${this.cfg.accountId} can be confirmed.` };
+    if (code === NOT_FOUND || code === FOUND) return { status: 'ok', detail: `Connected. Payments to ${this.cfg.accountId} can be confirmed. ${this.checksLeft()} checks left today on this server.` };
     return { status: 'error', detail: `Bakong answered responseCode ${String(body.responseCode)}${msg ? `: ${msg}` : ''}.` };
   }
 

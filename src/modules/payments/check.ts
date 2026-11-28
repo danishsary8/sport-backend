@@ -16,7 +16,8 @@ export async function refreshPayment(
   opts: { minIntervalMs?: number; source?: ConfirmSource } = {},
 ): Promise<PaymentRow> {
   const now = deps.now();
-  const minInterval = opts.minIntervalMs ?? 5_000;
+  // Bakong allows 100 checks a day per token, so a pending payment is checked at most every 10 seconds.
+  const minInterval = opts.minIntervalMs ?? 10_000;
   const claimed = await deps.db
     .update(payments)
     .set({ lastCheckedAt: now })

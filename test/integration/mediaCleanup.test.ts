@@ -29,6 +29,17 @@ describe('cleanupUnusedMedia', () => {
     expect(await exists(fresh)).toBe(true);
   });
 
+  it('keeps old uploads used on the home page (a banner photo)', async () => {
+    const onBanner = await upload(48);
+    const [s] = (await q(`insert into home_sections (type, payload, sort, active) values ('hero', $1, 999, false) returning id`, [JSON.stringify({ title: { en: 'Test' }, imagePath: `media/${onBanner}.jpg` })])).rows;
+    try {
+      expect(await cleanupUnusedMedia(database, new Date())).toBe(0);
+      expect(await exists(onBanner)).toBe(true);
+    } finally {
+      await q('delete from home_sections where id = $1', [s.id]);
+    }
+  });
+
   it('keeps old uploads used by a product photo, a brand logo or a past order', async () => {
     const onProduct = await upload(48);
     const onBrand = await upload(48);

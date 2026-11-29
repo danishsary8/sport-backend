@@ -24,8 +24,9 @@ const LOW_STOCK_EVERY_MS = 15 * 60 * 1000;
 let lastLowStock = 0;
 
 /**
- * Deletes uploaded photos older than UNUSED_MEDIA_HOURS that nothing points at: no product photo, brand logo
- * or past order's snapshot uses "media/<id>.<ext>". At most 500 per call. Returns how many went.
+ * Deletes uploaded photos older than UNUSED_MEDIA_HOURS that nothing points at: no product photo, brand logo,
+ * past order's snapshot or home page section (anywhere in its content) uses "media/<id>.<ext>". At most 500 per
+ * call. Returns how many went.
  */
 export async function cleanupUnusedMedia(database: Database, now: Date): Promise<number> {
   const cutoff = new Date(now.getTime() - UNUSED_MEDIA_HOURS * 3_600_000);
@@ -38,7 +39,8 @@ export async function cleanupUnusedMedia(database: Database, now: Date): Promise
          and m.id::text not in (
            select ${id('path')} from product_images where path like 'media/%'
            union all select ${id('logo_path')} from brands where logo_path like 'media/%'
-           union all select ${id("product_snapshot->>'imagePath'")} from order_items where product_snapshot->>'imagePath' like 'media/%')
+           union all select ${id("product_snapshot->>'imagePath'")} from order_items where product_snapshot->>'imagePath' like 'media/%'
+           union all select (regexp_matches(payload::text, 'media/([0-9a-f-]{36})', 'g'))[1] from home_sections)
        order by m.created_at limit 500)`,
     [cutoff],
   );

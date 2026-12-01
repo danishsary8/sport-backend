@@ -25,6 +25,7 @@ const BODYLESS = new Set([
   "delete '/admin/products/:id'",
   // The body is the photo itself: its type and first bytes are checked in the handler.
   "post '/admin/media'",
+  "delete '/admin/home/sections/:id'",
 ]);
 
 function files(dir: string): string[] {

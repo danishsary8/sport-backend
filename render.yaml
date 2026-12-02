@@ -1,6 +1,6 @@
 # Render blueprint (Dashboard > New > Blueprint > pick this repository).
-# The API runs from the Dockerfile in Singapore. On every start it applies migrations and the seeds
-# (both are safe to repeat: settings and products you edit in the admin are never overwritten).
+# The API runs from the Dockerfile in Singapore and applies migrations at startup.
+# For a new database, run the one-time shop setup in docs/DEPLOYMENT.md before taking orders.
 services:
   - type: web
     name: sport-castle-api

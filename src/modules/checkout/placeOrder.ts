@@ -1,5 +1,5 @@
 import { publicCount } from '../catalog/availability.js';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { Config } from '../../config/env.js';
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/exec.js';
@@ -148,7 +148,13 @@ async function assertOpenOrderSlot(tx: Tx, phone: string, userId: string | null,
 }
 
 /** Bag → order, in one serializable transaction: price, claim promo, reserve stock, snapshot, clear bag. */
-export async function placeOrder(deps: CheckoutDeps, owner: CartOwner, user: UserRow | undefined, input: PlaceOrderInput): Promise<PlacedOrder> {
+export async function placeOrder(
+  deps: CheckoutDeps,
+  owner: CartOwner,
+  user: UserRow | undefined,
+  input: PlaceOrderInput,
+  saveCommittedOrder: (tx: Tx, response: PlacedOrder) => Promise<void>,
+): Promise<PlacedOrder> {
   const { db, config } = deps;
   const enabled = await paymentMethodsEnabled(db, config.paymentsCashOnly, deps.payments.methods);
   if (!availablePaymentMethods(enabled, input.fulfillment).includes(input.paymentMethod)) {
@@ -162,7 +168,7 @@ export async function placeOrder(deps: CheckoutDeps, owner: CartOwner, user: Use
   const cash = input.paymentMethod === 'cash_on_pickup';
   const holdMinutes = cash ? (await settingNumber(db, 'cash_on_pickup_hours', 'hours', 48)) * 60 : await settingNumber(db, 'reservation_minutes', 'minutes', 30);
 
-  const order = await withSerializable(db, async (tx) => {
+  const { order, committedResponse } = await withSerializable(db, async (tx) => {
     const now = deps.now();
     const cart = await findCart(tx, owner, true);
     const priced = await pricedCheckout(tx, cart, {
@@ -292,26 +298,26 @@ export async function placeOrder(deps: CheckoutDeps, owner: CartOwner, user: Use
       await tx.insert(storeCreditLedger).values({ userId: user!.id, deltaCents: -creditCents, reason: 'order_spend', orderId: row.id, note: `Spent on order ${row.number}` });
     }
     await enqueueOrderNotifications(tx, 'order_placed', row.id);
-    if (totalCents === 0) return settleWithoutPayment(tx, row, 'Paid with store credit');
-    return row;
+    const order = totalCents === 0 ? await settleWithoutPayment(tx, row, 'Paid with store credit') : row;
+    const items = await tx.select().from(orderItems).where(eq(orderItems.orderId, order.id)).orderBy(orderItems.id);
+    const branchName = order.pickupBranchId ? (await tx.select({ name: branches.name }).from(branches).where(eq(branches.id, order.pickupBranchId)))[0]?.name : null;
+    const committedResponse: PlacedOrder = {
+      order: orderView(order, items, { lang: input.lang, assetBase: config.assetBaseUrl, pickupBranchName: branchName }),
+      payment: null,
+      paymentError: !cash && order.paymentStatus !== 'paid' ? 'Your order was saved. Open the order to continue payment.' : null,
+      orderAccessToken: user ? null : signOrderToken(order.number, config.cookieSecret, deps.now()),
+    };
+    await saveCommittedOrder(tx, committedResponse);
+    return { order, committedResponse };
   });
 
-  let payment: PaymentView | null = null;
-  let paymentError: string | null = null;
-  if (!cash && order.paymentStatus !== 'paid') {
-    try {
-      payment = await startPaymentAttempt(deps, order.id, input.paymentMethod);
-    } catch (error) {
-      // The order exists and the bag is empty: never turn this into a 500. The customer retries payment.
-      paymentError = error instanceof AppError ? error.message : 'The payment service is not responding; please try again';
-    }
+  if (cash || order.paymentStatus === 'paid') return committedResponse;
+  try {
+    const payment = await startPaymentAttempt(deps, order.id, input.paymentMethod);
+    return { ...committedResponse, payment, paymentError: null };
+  } catch (error) {
+    // The committed response still takes the customer to the order after a payment setup error.
+    const paymentError = error instanceof AppError ? error.message : 'The payment service is not responding; please try again';
+    return { ...committedResponse, paymentError };
   }
-  const items = await db.select().from(orderItems).where(eq(orderItems.orderId, order.id)).orderBy(orderItems.id);
-  const branchName = order.pickupBranchId ? (await db.select({ name: branches.name }).from(branches).where(inArray(branches.id, [order.pickupBranchId])))[0]?.name : null;
-  return {
-    order: orderView(order, items, { lang: input.lang, assetBase: config.assetBaseUrl, pickupBranchName: branchName }),
-    payment,
-    paymentError,
-    orderAccessToken: user ? null : signOrderToken(order.number, config.cookieSecret, deps.now()),
-  };
 }

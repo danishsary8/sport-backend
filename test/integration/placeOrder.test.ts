@@ -98,6 +98,34 @@ describe('POST /v1/orders — guest', () => {
     expect((await q('select count(*)::int as n from orders')).rows[0].n).toBe(1);
   });
 
+  it('recovers an already-committed order when saving the final payment response fails', async () => {
+    const agent = await guestWithBag([{ variantId: v.jerseyM, qty: 1 }]);
+    const key = idem();
+    await q(`create function fail_payment_response_test() returns trigger language plpgsql as $$
+      begin
+        if jsonb_typeof(new.response->'payment') = 'object' then
+          raise exception 'Interrupted payment response write';
+        end if;
+        return new;
+      end $$`);
+    await q(`create trigger fail_payment_response_test before update on idempotency_keys
+      for each row execute function fail_payment_response_test()`);
+    try {
+      await agent.post('/v1/orders').set(key).send(guestOrder(address)).expect(500);
+    } finally {
+      await q('drop trigger fail_payment_response_test on idempotency_keys');
+      await q('drop function fail_payment_response_test()');
+    }
+    const { number } = (await q('select number from orders')).rows[0];
+    const replay = await agent.post('/v1/orders').set(key).send(guestOrder(address)).expect(201);
+    expect(replay.body.order.number).toBe(number);
+    expect(replay.body.payment).toBeNull();
+    expect(replay.body.paymentError).toMatch(/order.*saved/i);
+    await agent.get(`/v1/orders/${number}`).set('X-Order-Token', replay.body.orderAccessToken).expect(200);
+    expect((await q('select count(*)::int as n from orders')).rows[0].n).toBe(1);
+    expect((await q('select count(*)::int as n from payments')).rows[0].n).toBe(1);
+  });
+
   it('refuses the same key with a different body', async () => {
     const agent = await guestWithBag([{ variantId: v.jerseyM, qty: 1 }]);
     const key = idem();

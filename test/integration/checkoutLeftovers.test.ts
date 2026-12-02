@@ -4,6 +4,7 @@ import type { Database } from '../../src/db/client.js';
 import { seed } from '../../src/db/seed/index.js';
 import { createLogger } from '../../src/lib/logger.js';
 import { sweepOnce } from '../../src/jobs/sweeper.js';
+import { withIdempotency } from '../../src/modules/checkout/idempotency.js';
 import { FakeNotifier } from '../../src/modules/notifications/notifier.js';
 import { render } from '../../src/modules/notifications/templates.js';
 import { FakePaymentProvider } from '../../src/modules/payments/fake.js';
@@ -91,6 +92,31 @@ describe('order placement leftovers', () => {
       now: () => new Date(),
     });
     expect((await q('select key from idempotency_keys')).rows).toEqual([{ key: 'new' }]);
+  });
+
+  it('returns the completed reply when an older worker fails after its claim is taken over', async () => {
+    let markStarted!: () => void;
+    let releaseOriginal!: () => void;
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    const proceed = new Promise<void>((resolve) => { releaseOriginal = resolve; });
+    const original = withIdempotency(database.db, 'checkout-test', 'same-key', 'hash', async () => {
+      markStarted();
+      await proceed;
+      throw new Error('The first worker found an empty bag');
+    });
+    const outcome = expect(original).resolves.toEqual({ status: 201, body: { order: 'original' } });
+    await started;
+    try {
+      await q("update idempotency_keys set created_at = now() - interval '2 minutes' where scope = 'checkout-test'");
+      await withIdempotency(database.db, 'checkout-test', 'same-key', 'hash', async (save) => {
+        const reply = { status: 201, body: { order: 'original' } };
+        await database.db.transaction((tx) => save(tx, reply));
+        return reply;
+      });
+    } finally {
+      releaseOriginal();
+    }
+    await outcome;
   });
 });
 

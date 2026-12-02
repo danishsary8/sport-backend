@@ -89,9 +89,10 @@ export function checkoutRouter(ctx: AppContext): Router {
     const owner = cartOwner(req, ctx.config);
     const scope = owner.kind === 'member' ? `user:${owner.userId}` : owner.token ? `guest:${owner.token}` : `ip:${resolveClientIp(req)}`;
     const input = req.body as PlaceOrderInput;
-    const result = await withIdempotency(db, scope, key, requestHash(input), async () => ({
+    const result = await withIdempotency(db, scope, key, requestHash(input), async (saveCommittedResponse) => ({
       status: 201,
-      body: await placeOrder({ db, payments: ctx.payments, config: ctx.config, now: () => new Date() }, owner, req.user, input),
+      body: await placeOrder({ db, payments: ctx.payments, config: ctx.config, now: () => new Date() }, owner, req.user, input,
+        (tx, body) => saveCommittedResponse(tx, { status: 201, body })),
     }));
     res.status(result.status).json(result.body);
   });

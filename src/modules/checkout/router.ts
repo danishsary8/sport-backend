@@ -79,6 +79,7 @@ export function checkoutRouter(ctx: AppContext): Router {
       || !pickupBranches.some((branch) => !input.pickupBranchId || branch.id === input.pickupBranchId));
     res.json({
       cart: pilotFulfillmentUnavailable ? { ...priced.view, checkoutReady: false } : priced.view,
+      ...(pilotBranchId ? { pickupOnly: true } : {}),
       shippingOptions,
       pickupBranches,
       paymentMethods: pilotFulfillmentUnavailable ? [] : availablePaymentMethods(await paymentMethodsEnabled(db, ctx.config.paymentsCashOnly, ctx.payments.methods), input.fulfillment),

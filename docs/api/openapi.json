@@ -9572,6 +9572,10 @@
                       ],
                       "additionalProperties": false
                     },
+                    "pickupOnly": {
+                      "type": "boolean",
+                      "const": true
+                    },
                     "shippingOptions": {
                       "type": "array",
                       "items": {

@@ -241,6 +241,7 @@ describe('POST /v1/orders — guest', () => {
     await q("update stock set needs_count = true where variant_id = $1 and branch_id = 'sonthormuk'", [v.jerseyM]);
     const agent = await guestWithBag([{ variantId: v.jerseyM, qty: 1 }]);
     const quote = await agent.post('/v1/checkout/quote').send({ fulfillment: 'pickup', pickupBranchId: 'sonthormuk' }).expect(200);
+    expect(quote.body.pickupOnly).toBe(true);
     expect(quote.body.pickupBranches.map((branch: { id: string }) => branch.id)).toEqual(['sonthormuk']);
     expect(quote.body.shippingOptions).toEqual([]);
     expect(quote.body.paymentMethods).toEqual(['cash_on_pickup']);

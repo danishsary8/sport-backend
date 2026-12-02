@@ -228,6 +228,7 @@ export function orderBy(sort: CatalogQuery['sort'], q: string | undefined): SQL 
 }
 
 export interface ListedRow extends Record<string, unknown> {
+  rating?: { average: number | string; count: number } | null;
   id: string;
   slug: string;
   name_i18n: { en: string; km?: string };
@@ -250,7 +251,8 @@ export const cardColumns = sql`
   base.price, base.compare_at, base.discount_pct, base.units,
   (select array_agg(sz.size_label order by sz.s, sz.size_label) from (select v.size_label, min(v.size_sort) as s from variants v where v.product_id = base.id and v.status = 'active' group by v.size_label) sz) as sizes,
   (select json_agg(json_build_object('name', pc.name, 'swatchHex', pc.swatch_hex) order by pc.sort, pc.name) from product_colors pc where pc.product_id = base.id) as colors,
-  (select array_agg(pi.path order by pi.sort, pi.id) from product_images pi where pi.product_id = base.id) as images`;
+  (select array_agg(pi.path order by pi.sort, pi.id) from product_images pi where pi.product_id = base.id) as images,
+  (select json_build_object('average', round(avg(r.rating)::numeric, 1), 'count', count(*)) from product_reviews r where r.product_id = base.id and r.status = 'published' having count(*) > 0) as rating`;
 
 export async function listProducts(
   db: Db,

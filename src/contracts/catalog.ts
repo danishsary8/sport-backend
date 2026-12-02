@@ -15,6 +15,8 @@ export const productCard = z.strictObject({
   badges: z.array(z.string()),
   colors: z.array(z.strictObject({ name: z.string(), swatchHex: z.string().nullable() })),
   sizes: z.array(z.string()),
+  /** Published reviews: average stars (one decimal) and how many; null when there are none. */
+  rating: z.strictObject({ average: z.number(), count: z.number().int() }).nullable(),
   availability,
   /** Only when 1–3 are left. */
   lowStockCount: z.number().int().min(1).max(3).nullable(),

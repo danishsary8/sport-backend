@@ -66,6 +66,8 @@ describe('product reviews', () => {
     expect(pub.body.reviews[0]).toMatchObject({ author: 'Sok C.', reply: 'Thank you!', title: 'Great fit' });
     expect(pub.body.reviews[0].size).toBeTruthy();
     expect(JSON.stringify(pub.body)).not.toContain('+855');
+    const detail = await request(ctx.app).get(`/v1/catalog/products/${JERSEY}`).expect(200);
+    expect(detail.body.product.rating).toEqual({ average: 4, count: 1 });
 
     // Editing sends it back for checking.
     await request(ctx.app).put(`/v1/me/reviews/${JERSEY}`).set(bearer(buyer)).send({ ...review, rating: 5 }).expect(200);

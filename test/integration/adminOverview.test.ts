@@ -71,6 +71,24 @@ describe('GET /v1/admin/overview', () => {
   });
 });
 
+describe('GET /v1/admin/badges', () => {
+  it('counts orders to prepare, waiting questions, and when the latest paid order came in', async () => {
+    const empty = await request(ctx.app).get('/v1/admin/badges').set(bearer(admin)).expect(200);
+    expect(empty.body).toMatchObject({ orders: 0, questions: 0, latestOrderAt: null });
+    await order('confirmed', true);
+    await order('printing', true, { needsRefund: true });
+    await order('pending_payment', false);
+    const productId = (await q('select id from products limit 1')).rows[0].id;
+    await q("insert into product_questions (product_id, author_name, question) values ($1, 'A', 'Question here?')", [productId]);
+    const res = await request(ctx.app).get('/v1/admin/badges').set(bearer(admin)).expect(200);
+    expect(res.body).toMatchObject({ orders: 2, returns: 0, questions: 1 });
+    expect(typeof res.body.reviews).toBe('number');
+    expect(Date.parse(res.body.latestOrderAt)).toBeGreaterThan(Date.now() - 60_000);
+    const customer = await staffToken(ctx.app, database, ctx.fake, 'ov-customer2', 'customer');
+    await request(ctx.app).get('/v1/admin/badges').set(bearer(customer)).expect(403);
+  });
+});
+
 describe('logs', () => {
   it('pages and filters payment webhooks', async () => {
     for (let i = 0; i < 3; i++) {

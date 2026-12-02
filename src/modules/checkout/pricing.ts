@@ -18,6 +18,7 @@ export interface CheckoutPricingOptions {
   lang: Lang;
   assetBase: string;
   now?: Date;
+  countedStockBranchId?: string;
   /** Price with this code instead of the one saved on the cart (undefined = use the cart's). */
   promoOverride?: string | null;
 }
@@ -47,7 +48,7 @@ export async function pricedCheckout(db: Exec, cart: CartRow | undefined, opts: 
   // What delivery costs before a province or method is chosen: the lowest delivery fee (pickup is free).
   const from = await db.execute<{ fee: number | null }>(sql`select min(fee_cents)::int as fee from shipping_rates where method_id <> 'pickup'`);
   const items = cart ? await db.select().from(cartItems).where(eq(cartItems.cartId, cart.id)).orderBy(cartItems.createdAt, cartItems.id) : [];
-  const infos = await variantInfo(db, [...new Set(items.map((i) => i.variantId))], buffer);
+  const infos = await variantInfo(db, [...new Set(items.map((i) => i.variantId))], buffer, opts.countedStockBranchId);
   const promoCode = opts.promoOverride !== undefined ? opts.promoOverride : (cart?.promoCode ?? null);
   const promoLookup = promoCode ? await findPromotion(db, promoCode, opts.now ?? new Date()) : null;
 

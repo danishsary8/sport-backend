@@ -22,14 +22,15 @@ export interface VariantInfo {
 }
 
 /** Everything a cart needs to know about variants: product, price, image and units sellable online. */
-export async function variantInfo(db: Exec, variantIds: string[], buffer: number): Promise<Map<string, VariantInfo>> {
+export async function variantInfo(db: Exec, variantIds: string[], buffer: number, countedStockBranchId?: string): Promise<Map<string, VariantInfo>> {
   if (variantIds.length === 0) return new Map();
   const rows = await db.execute<VariantInfo & Record<string, unknown>>(sql`
     select v.id as variant_id, v.status as variant_status, v.price_cents, v.compare_at_cents, v.size_label, v.sku,
       p.id as product_id, p.slug as product_slug, p.status as product_status, p.is_customizable, p.name_i18n,
       b.slug as brand_slug, b.name as brand_name, c.slug as category_slug, pc.name as color,
       (select pi.path from product_images pi where pi.product_id = p.id order by (pi.color_id = v.color_id) desc nulls last, pi.sort, pi.id limit 1) as image_path,
-      coalesce((select sum(greatest(0, s.on_hand - s.reserved - coalesce(s.online_buffer, ${buffer}))) from stock s where s.variant_id = v.id), 0)::int as units
+      coalesce((select sum(greatest(0, s.on_hand - s.reserved - coalesce(s.online_buffer, ${buffer}))) from stock s where s.variant_id = v.id
+        ${countedStockBranchId ? sql`and s.branch_id = ${countedStockBranchId} and not s.needs_count` : sql``}), 0)::int as units
     from variants v
     join products p on p.id = v.product_id
     join brands b on b.id = p.brand_id

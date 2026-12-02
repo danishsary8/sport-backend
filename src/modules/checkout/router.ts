@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AppContext } from '../../context.js';
 import { branches, shippingMethods, shippingRates } from '../../db/schema/index.js';
 import { validate } from '../../middleware/validate.js';
+import { allowsPickup } from '../branches/pickup.js';
 import { cartOwner } from '../cart/owner.js';
 import { findCart } from '../cart/service.js';
 import { langSchema, pick, type Lang } from '../catalog/i18n.js';
@@ -42,6 +43,7 @@ export function checkoutRouter(ctx: AppContext): Router {
     res.setHeader('Cache-Control', 'no-store');
     const input = req.body as QuoteInput;
     const lang = input.lang as Lang;
+    const pilotBranchId = ctx.config.pickupPilotBranchId;
     const cart = await findCart(db, cartOwner(req, ctx.config));
     const priced = await pricedCheckout(db, cart, {
       user: req.user,
@@ -49,9 +51,10 @@ export function checkoutRouter(ctx: AppContext): Router {
       lang,
       assetBase: ctx.config.assetBaseUrl,
       promoOverride: input.promoCode,
+      countedStockBranchId: pilotBranchId,
     });
 
-    const methods = await db.select().from(shippingMethods).where(eq(shippingMethods.active, true)).orderBy(asc(shippingMethods.sort));
+    const methods = pilotBranchId ? [] : await db.select().from(shippingMethods).where(eq(shippingMethods.active, true)).orderBy(asc(shippingMethods.sort));
     const shippingOptions = [];
     for (const methodId of DELIVERY_METHODS) {
       const method = methods.find((m) => m.id === methodId);
@@ -69,14 +72,16 @@ export function checkoutRouter(ctx: AppContext): Router {
       shippingOptions.push({ methodId, name: pick(method.nameI18n, lang), available: fee !== null, feeCents: fee, eta: pick(eta?.eta ?? null, lang) });
     }
     const pickupBranches = (await db.select({ id: branches.id, name: branches.name, pickupEnabled: branches.pickupEnabled }).from(branches).orderBy(asc(branches.sort)))
-      .filter((b) => b.pickupEnabled)
+      .filter((b) => allowsPickup(b, pilotBranchId))
       .map((b) => ({ id: b.id, name: b.name }));
 
+    const pilotFulfillmentUnavailable = pilotBranchId && (input.fulfillment !== 'pickup'
+      || !pickupBranches.some((branch) => !input.pickupBranchId || branch.id === input.pickupBranchId));
     res.json({
-      cart: priced.view,
+      cart: pilotFulfillmentUnavailable ? { ...priced.view, checkoutReady: false } : priced.view,
       shippingOptions,
       pickupBranches,
-      paymentMethods: availablePaymentMethods(await paymentMethodsEnabled(db, ctx.config.paymentsCashOnly, ctx.payments.methods), input.fulfillment),
+      paymentMethods: pilotFulfillmentUnavailable ? [] : availablePaymentMethods(await paymentMethodsEnabled(db, ctx.config.paymentsCashOnly, ctx.payments.methods), input.fulfillment),
     });
   });
 

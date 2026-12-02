@@ -24,6 +24,7 @@ import { adminTaxonomyRouter } from './modules/admin/taxonomyRouter.js';
 import { adminCustomersRouter } from './modules/admin/customersRouter.js';
 import { adminReportsRouter } from './modules/admin/reportsRouter.js';
 import { adminActivityRouter } from './modules/admin/activityRouter.js';
+import { adminReorderRouter } from './modules/admin/reorderRouter.js';
 import { auditTrail } from './middleware/auditTrail.js';
 import { adminProductsRouter } from './modules/admin/productsRouter.js';
 import { adminStockRouter } from './modules/admin/stockRouter.js';
@@ -183,6 +184,7 @@ export function createApp(deps: AppDeps): express.Express {
   unlimited.use(webhookRouter(ctx));
   unlimited.use(publicMediaRouter(ctx));
   v1.use(adminUsersRouter(ctx));
+  v1.use(adminReorderRouter(ctx));
   v1.use(adminStockRouter(ctx));
   v1.use(adminProductsRouter(ctx));
   v1.use(adminMediaRouter(ctx));

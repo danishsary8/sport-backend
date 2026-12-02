@@ -65,6 +65,7 @@ Customers sign in on the frontend with Firebase (phone number + SMS code, or Goo
 
 - `POST /v1/auth/session`: call right after sign-in; creates or refreshes the user and returns it.
 - Roles: `customer`, `staff` (optionally limited to one branch), `admin`. Numbers/emails in `BOOTSTRAP_ADMIN_PHONES` / `BOOTSTRAP_ADMIN_EMAILS` become admin when they sign in.
+- Admins and staff with shop-wide access can open customer profiles, notes and store-credit history. Branch staff use the contact details on orders at their branch. They can add order notes on shared orders and ask shop-wide staff to make status, cancellation, payment or return decisions that affect other branches.
 - Verified tokens are cached for up to 5 minutes: disabling or revoking a user in Firebase takes up to 5 minutes to lock them out.
 - **End-to-end tests:** with `AUTH_TEST_MODE=true` (refused in production) the API accepts test tokens `test:<uid>:<phone|->:<email|->[:<name>]`, e.g. `Authorization: Bearer test:e2e-alice:+85512000001:-`.
 - Without `FIREBASE_PROJECT_ID`, sign-in routes answer `503 auth_unavailable` (fine for local work on public routes). Production requires `FIREBASE_PROJECT_ID` and `FIREBASE_SERVICE_ACCOUNT_JSON` (enables revoked-token checks and account deletion).

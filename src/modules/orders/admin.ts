@@ -146,10 +146,11 @@ export async function adminOrderDetail(db: Db, number: string, scope: { branchId
     (pickList[a.branchId] ??= []).push({ sku: s.sku, name: pick(s.name, opts.lang) ?? s.slug, size: s.size, color: s.color, qty: a.qty, customPrint: item.customPrint });
   }
   // The customer's profile: their account, or for a guest order the account with the same verified phone.
-  const customerId =
+  const customerId = scope.branchId ? null : (
     order.userId ??
     (await db.select({ id: users.id }).from(users).where(and(eq(users.phoneE164, order.contactPhoneE164), isNull(users.deletedAt))))[0]?.id ??
-    null;
+    null
+  );
   return {
     order: view,
     customerId,
@@ -169,14 +170,31 @@ async function allocationsOf(tx: Tx, orderId: string) {
     .where(eq(orderItems.orderId, orderId));
 }
 
+/** Whole-order decisions may only affect the assigned branch or be made by shop-wide staff. */
+export async function assertOrderBranchAction(tx: Tx, order: OrderRow, branchId: string | null): Promise<void> {
+  if (branchId === null) return;
+  const otherBranch = (order.pickupBranchId !== null && order.pickupBranchId !== branchId)
+    || (await allocationsOf(tx, order.id)).some((allocation) => allocation.branchId !== branchId);
+  if (otherBranch) {
+    throw new AppError('forbidden', 403, 'An order shared by stores requires a shop-wide staff decision');
+  }
+}
+
 /** Locks payments then the order (the shared lock order), checks scope, and runs a staff action. */
-export async function withStaffOrder<T>(db: Db, number: string, scope: { branchId: string | null }, fn: (tx: Tx, order: OrderRow) => Promise<T>): Promise<T> {
+export async function withStaffOrder<T>(
+  db: Db,
+  number: string,
+  scope: { branchId: string | null },
+  fn: (tx: Tx, order: OrderRow) => Promise<T>,
+  action: 'order' | 'note' = 'order',
+): Promise<T> {
   return db.transaction(async (tx) => {
     const [found] = await tx.select({ id: orders.id }).from(orders).where(eq(orders.number, number.toUpperCase()));
     if (!found) throw notFound();
     await tx.select({ id: payments.id }).from(payments).where(eq(payments.orderId, found.id)).orderBy(asc(payments.attempt)).for('update');
     const [order] = await tx.select().from(orders).where(eq(orders.id, found.id)).for('update');
     if (!order || !(await inScope(tx, order, scope))) throw notFound();
+    if (action === 'order') await assertOrderBranchAction(tx, order, scope.branchId);
     return fn(tx, order);
   });
 }

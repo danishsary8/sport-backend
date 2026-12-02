@@ -94,6 +94,17 @@ describe('order detail', () => {
 });
 
 describe('status changes', () => {
+  it('reserves decisions on orders shared by branches for shop-wide staff', async () => {
+    await setStockAt(database, jerseyM, { sonthormuk: 3, sensok: 3 });
+    const { body } = await placeGuestOrder(ctx.app, address, { variantId: jerseyM, qty: 3 });
+    await payOrder(ctx.app, body.payment!.tranId);
+    const number = body.order.number;
+    await act(sensokStaff, number, 'notes', { note: 'My items are ready' }).expect(200);
+    await act(sensokStaff, number, 'status', { to: 'out_for_delivery' }).expect(403);
+    await act(sensokStaff, number, 'cancel', { reason: 'Customer called' }).expect(403);
+    await act(admin, number, 'status', { to: 'out_for_delivery' }).expect(200);
+  });
+
   it('walks a paid delivery to completed, stamping delivery and telling the customer', async () => {
     const { body } = await placeGuestOrder(ctx.app, address, { variantId: jerseyM, qty: 1 });
     await payOrder(ctx.app, body.payment!.tranId);

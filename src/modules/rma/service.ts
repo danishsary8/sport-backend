@@ -25,6 +25,7 @@ import { planAllocations } from '../checkout/allocation.js';
 import { pgCode } from '../checkout/serializable.js';
 import { reverseLoyalty } from '../loyalty/award.js';
 import { enqueueOrderNotifications, enqueueRmaNotification } from '../notifications/outbox.js';
+import { assertOrderBranchAction } from '../orders/admin.js';
 import { recordEvent } from '../orders/events.js';
 import { loadRules } from '../pricing/context.js';
 import { settingNumber } from '../settings/payments.js';
@@ -290,11 +291,15 @@ export async function decideRma(
     const [order] = await tx.select().from(orders).where(eq(orders.id, found.orderId)).for('update');
     const [rma] = await tx.select().from(rmaRequests).where(eq(rmaRequests.id, found.id)).for('update');
     if (!rma || !order) throw notFound();
+    await assertOrderBranchAction(tx, order, staffBranchId);
     if (rma.status !== 'requested') throw new AppError('return_already_decided', 409, `This return was already ${rma.status}`);
     const items = await tx.select().from(rmaItems).where(eq(rmaItems.rmaId, rma.id)).orderBy(asc(rmaItems.id));
     const exchangeAllocs = items
       .filter((i) => i.exchangeVariantId && i.exchangeBranchId)
       .map((i) => ({ variantId: i.exchangeVariantId!, branchId: i.exchangeBranchId!, qty: i.qty }));
+    if (staffBranchId !== null && exchangeAllocs.some((allocation) => allocation.branchId !== staffBranchId)) {
+      throw new AppError('forbidden', 403, 'An exchange shared by stores requires a shop-wide staff decision');
+    }
 
     if (d.decision === 'reject') {
       if (exchangeAllocs.length) await releaseAllocations(tx, exchangeAllocs, rma.number, 'exchange_release');

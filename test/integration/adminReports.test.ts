@@ -1,0 +1,69 @@
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Database } from '../../src/db/client.js';
+import { bearer, memberApp } from '../helpers/app.js';
+import { setProductStock, withCatalog } from '../helpers/catalog.js';
+import { JERSEY, payOrder, phnomPenhAddress, placeGuestOrder, variantId } from '../helpers/checkout.js';
+import { closeTestDb, testDb } from '../helpers/db.js';
+
+let database: Database;
+let ctx: ReturnType<typeof memberApp>;
+let admin: string;
+let staff: string;
+let orderNumber: string;
+let totalCents: number;
+const q = (text: string, values: unknown[] = []) => database.pool.query(text, values);
+const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Phnom_Penh' }).format(new Date());
+
+beforeAll(async () => {
+  database = await testDb();
+  await withCatalog(database);
+  ctx = memberApp(database);
+  admin = ctx.fake.token({ uid: 'rep-admin', phone: '+85511150001' });
+  staff = ctx.fake.token({ uid: 'rep-staff', phone: '+85511150002' });
+  for (const t of [admin, staff]) await request(ctx.app).post('/v1/auth/session').set(bearer(t));
+  await q("update users set role = 'admin' where firebase_uid = 'rep-admin'");
+  await q("update users set role = 'staff' where firebase_uid = 'rep-staff'");
+  await setProductStock(database, JERSEY, 20);
+  const { body } = await placeGuestOrder(ctx.app, await phnomPenhAddress(database), { variantId: await variantId(database, JERSEY), qty: 3 });
+  await payOrder(ctx.app, body.payment!.tranId);
+  orderNumber = body.order.number;
+  totalCents = body.order.pricing.totalCents;
+});
+afterAll(closeTestDb);
+
+const get = (path: string, token = admin) => request(ctx.app).get(`/v1/admin${path}`).set(bearer(token));
+
+describe('admin sales reports', () => {
+  it('is for admins only and checks the range', async () => {
+    expect((await get(`/reports/sales?from=${today()}&to=${today()}`, staff)).status).toBe(403);
+    expect((await get('/reports/sales?from=2026-02-01&to=2026-01-01')).status).toBe(400);
+    expect((await get('/reports/sales?from=2024-01-01&to=2026-01-01')).status).toBe(400);
+  });
+
+  it('counts a paid order in totals, days, stores, payment methods and products', async () => {
+    const r = await get(`/reports/sales?from=${today()}&to=${today()}`).expect(200);
+    expect(r.body.totals.orders).toBeGreaterThanOrEqual(1);
+    expect(r.body.totals.revenueCents).toBeGreaterThanOrEqual(totalCents);
+    expect(r.body.totals.units).toBeGreaterThanOrEqual(3);
+    expect(r.body.days).toHaveLength(1);
+    expect(r.body.days[0].revenueCents).toBe(r.body.totals.revenueCents);
+    expect(r.body.byBranch.reduce((n: number, b: { units: number }) => n + b.units, 0)).toBeGreaterThanOrEqual(3);
+    expect(r.body.byPaymentMethod.find((m: { method: string }) => m.method === 'aba_khqr')).toBeTruthy();
+    expect(r.body.topProducts.find((p: { slug: string }) => p.slug === JERSEY)?.units).toBeGreaterThanOrEqual(3);
+    expect(r.body.byCategory.length).toBeGreaterThan(0);
+
+    const empty = await get('/reports/sales?from=2020-01-01&to=2020-01-07').expect(200);
+    expect(empty.body.totals.orders).toBe(0);
+    expect(empty.body.days).toHaveLength(7);
+  });
+
+  it('downloads orders and products as CSV', async () => {
+    const o = await get(`/reports/sales.csv?from=${today()}&to=${today()}`).expect(200);
+    expect(o.headers['content-type']).toMatch(/text\/csv/);
+    expect(o.text).toContain('Order,Paid (Phnom Penh)');
+    expect(o.text).toContain(orderNumber);
+    const p = await get(`/reports/sales.csv?type=products&from=${today()}&to=${today()}`).expect(200);
+    expect(p.text).toContain(JERSEY);
+  });
+});

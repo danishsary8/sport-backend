@@ -1,9 +1,15 @@
 import { Router } from 'express';
+import { z } from 'zod';
+import { AppError } from '../../lib/errors.js';
+import { validate } from '../../middleware/validate.js';
 import type { AppContext } from '../../context.js';
 import { readCookie, verify } from '../../lib/signedCookie.js';
 import { mergeGuestCart } from '../cart/merge.js';
 import { CART_COOKIE, clearCartCookie } from '../cart/owner.js';
 import { toUserView } from '../users/view.js';
+import { verifyTurnstile } from './turnstile.js';
+
+const humanBody = z.object({ token: z.string().trim().min(1).max(2048) });
 
 export function authRouter(ctx: AppContext): Router {
   const router = Router();
@@ -19,6 +25,16 @@ export function authRouter(ctx: AppContext): Router {
       clearCartCookie(res, ctx.config);
     }
     res.json({ user: toUserView(req.user!), created: req.userCreated === true, ...(cartMerged ? { cartMerged } : {}) });
+  });
+
+  // Cloudflare Turnstile: the sign-in forms send their token here before contacting Firebase.
+  // Without TURNSTILE_SECRET_KEY (local development) every token passes.
+  router.post('/auth/human', ctx.routeLimit('human', 30), validate({ body: humanBody }), async (req, res) => {
+    const secret = ctx.config.turnstileSecretKey;
+    if (!secret) return void res.json({ ok: true, skipped: true });
+    const result = await verifyTurnstile({ secret, token: (req.body as z.infer<typeof humanBody>).token, ip: req.ip, fetchImpl: ctx.turnstileFetch });
+    if (!result.ok) throw new AppError('human_check_failed', 403, "The security check didn't pass. Try it again.", { codes: result.codes });
+    res.json({ ok: true });
   });
 
   return router;

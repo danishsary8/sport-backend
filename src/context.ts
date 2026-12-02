@@ -27,6 +27,8 @@ export interface AppContext {
   imageFetcher: ImageFetcher;
   /** Reads a shopper's search words into filters; null when no ANTHROPIC_API_KEY is set. */
   smartSearch: SmartSearch | null;
+  /** fetch used for Cloudflare Turnstile checks (tests pass a stand-in). Defaults to the global fetch. */
+  turnstileFetch?: typeof fetch;
   /** requireAuth + requireUser: the route needs a signed-in, non-deleted user. */
   member: RequestHandler[];
   /** Guests allowed; with a valid token, req.auth and req.user are set (deleted accounts rejected). */

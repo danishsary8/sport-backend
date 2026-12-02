@@ -51,6 +51,8 @@ export interface Config {
   jobsEnabled: boolean;
   /** Test sign-in tokens instead of Firebase (end-to-end tests). Refused in production. */
   authTestMode: boolean;
+  /** Cloudflare Turnstile secret; when unset the human check is skipped. */
+  turnstileSecretKey: string | undefined;
 }
 
 export interface BakongSettings {
@@ -163,6 +165,7 @@ const envSchema = z
     JOBS_ENABLED: booleanText,
     TRUST_PROXY_HOPS: z.string().optional().transform((v) => (v ? Number(v) : 1)).pipe(z.number().int().min(0).max(5)),
     AUTH_TEST_MODE: booleanText,
+    TURNSTILE_SECRET_KEY: optionalText,
   })
   .superRefine((env, ctx) => {
     if (env.PICKUP_PILOT_BRANCH_ID && !env.PAYMENT_METHODS_CASH_ONLY) {
@@ -279,5 +282,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     jobsEnabled: e.JOBS_ENABLED ?? true,
     trustProxyHops: e.TRUST_PROXY_HOPS,
     authTestMode: e.AUTH_TEST_MODE ?? false,
+    turnstileSecretKey: e.TURNSTILE_SECRET_KEY,
   };
 }

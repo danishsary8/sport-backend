@@ -93,8 +93,10 @@ export function adminOrdersRouter(ctx: AppContext): Router {
   });
 
   router.post('/admin/orders/:number/notes', ...staff, validate({ body: z.object({ note }) }), async (req, res) => {
-    await withStaffOrder(db, String(req.params.number), orderScope(req.user!), (tx, order) =>
-      recordEvent(tx, { orderId: order.id, kind: 'note', actor: req.user!.id, note: req.body.note }),
+    await withStaffOrder(
+      db, String(req.params.number), orderScope(req.user!),
+      (tx, order) => recordEvent(tx, { orderId: order.id, kind: 'note', actor: req.user!.id, note: req.body.note }),
+      'note',
     );
     res.json(await detail(req));
   });

@@ -166,6 +166,17 @@ describe('what cannot be returned', () => {
 });
 
 describe('listing and staff scope', () => {
+  it('requires shop-wide staff to decide a return for a shared order', async () => {
+    await setStockAt(database, v.jerseyM, { sonthormuk: 3, sensok: 3 });
+    const order = await deliveredOrder([{ variantId: v.jerseyM, qty: 3 }]);
+    const created = await ask({ orderNumber: order.number, resolution: 'refund', items: [{ orderItemId: order.items[0].id, qty: 1, reason: 'Too small' }] }).expect(201);
+    const sensok = await staffToken(ctx.app, database, ctx.fake, 'rma-sensok-shared', 'staff', 'sensok');
+    const path = `/v1/admin/returns/${created.body.return.number}`;
+    await request(ctx.app).get(path).set(bearer(sensok)).expect(200);
+    await request(ctx.app).post(`${path}/decision`).set(bearer(sensok)).send({ decision: 'approve' }).expect(403);
+    await request(ctx.app).post(`${path}/decision`).set(bearer(admin)).send({ decision: 'approve' }).expect(200);
+  });
+
   it('lists my returns and keeps other branches’ staff out', async () => {
     const order = await deliveredOrder([{ variantId: v.jerseyM, qty: 1 }]);
     const created = await ask({ orderNumber: order.number, resolution: 'store_credit', items: [{ orderItemId: order.items[0].id, qty: 1, reason: 'Gift' }] }).expect(201);

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { AppContext } from '../../context.js';
 import { customerNotes, users } from '../../db/schema/index.js';
 import { AppError } from '../../lib/errors.js';
-import { requireRole } from '../../middleware/auth.js';
+import { requireShopWideStaff } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { toUserView } from '../users/view.js';
 
@@ -26,7 +26,7 @@ export function adminCustomersRouter(ctx: AppContext): Router {
       next();
     },
     ...ctx.member,
-    requireRole('staff', 'admin'),
+    requireShopWideStaff,
   ];
   const idOf = (raw: unknown) => {
     const r = uuid.safeParse(raw);

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { AppContext } from '../../context.js';
 import { storeCreditLedger, users } from '../../db/schema/index.js';
 import { AppError } from '../../lib/errors.js';
-import { requireRole } from '../../middleware/auth.js';
+import { requireRole, requireShopWideStaff } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { creditBalance, lockCredit } from './service.js';
 
@@ -39,7 +39,7 @@ export function creditRouter(ctx: AppContext): Router {
     res.json({ balanceCents: await creditBalance(db, req.user!.id), history: await history(db, req.user!.id) });
   });
 
-  router.get('/admin/customers/:id/credit', ...ctx.member, requireRole('staff', 'admin'), validate({ params: z.object({ id: z.string().uuid() }) }), async (req, res) => {
+  router.get('/admin/customers/:id/credit', ...ctx.member, requireShopWideStaff, validate({ params: z.object({ id: z.string().uuid() }) }), async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const id = String(req.params.id);
     res.json({ balanceCents: await creditBalance(db, id), history: await history(db, id) });

@@ -55,6 +55,27 @@ export function adminOverviewRouter(ctx: AppContext): Router {
     });
   });
 
+  /**
+   * Small counts for the admin menu badges, polled every minute: orders to prepare (paid and confirmed, or needing
+   * a refund), open returns, and questions and reviews waiting. `latestOrderAt` lets the admin chime on a new paid order.
+   */
+  router.get('/admin/badges', ...ctx.member, requireRole('staff', 'admin'), async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const branch = orderScope(req.user!).branchId;
+    const scope = branch
+      ? sql`and (exists (select 1 from order_item_allocations a join order_items i on i.id = a.order_item_id where i.order_id = o.id and a.branch_id = ${branch}) or o.pickup_branch_id = ${branch})`
+      : sql``;
+    const r = await db.execute<{ orders: number; returns: number; questions: number; reviews: number; latest: Date | null }>(sql`
+      select
+        (select count(*) from orders o where (o.status in ('confirmed', 'awaiting_pickup_payment') or o.needs_refund) ${scope})::int as orders,
+        (select count(*) from rma_requests r join orders o on o.id = r.order_id where r.status = 'requested' ${scope})::int as returns,
+        (select count(*) from product_questions where status = 'pending')::int as questions,
+        (select count(*) from product_reviews where status = 'pending')::int as reviews,
+        (select max(coalesce(o.paid_at, o.created_at)) from orders o where (o.payment_status = 'paid' or o.status = 'awaiting_pickup_payment') ${scope}) as latest`);
+    const n = r.rows[0]!;
+    res.json({ orders: n.orders, returns: n.returns, questions: n.questions, reviews: n.reviews, latestOrderAt: n.latest ? new Date(n.latest).toISOString() : null });
+  });
+
   const salesQuery = z.object({ days: z.coerce.number().int().min(7).max(90).default(14) });
 
   /**

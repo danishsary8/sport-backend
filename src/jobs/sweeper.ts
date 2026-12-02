@@ -10,6 +10,7 @@ import { recordEvent } from '../modules/orders/events.js';
 import { assertTransition } from '../modules/orders/statusMachine.js';
 import { refreshPayment } from '../modules/payments/check.js';
 import { checkLowStock } from './lowStock.js';
+import { checkBackInStock } from './backInStock.js';
 import { applyProviderResult } from '../modules/payments/confirm.js';
 import type { PaymentProvider } from '../modules/payments/provider.js';
 import { releaseAllocations } from '../modules/stock/locking.js';
@@ -58,6 +59,8 @@ export interface SweepDeps {
   notifiers: { telegram: Notifier; email: Notifier };
   logger: Logger;
   now: () => Date;
+  /** The shop's address, for links in customer messages (the first allowed web origin). */
+  shopUrl?: string;
 }
 
 export interface SweepResult {
@@ -240,6 +243,12 @@ export async function sweepOnce(input: SweepDeps & { shouldStop?: () => boolean 
         await db.delete(auditLog).where(lt(auditLog.createdAt, new Date(now.getTime() - 365 * 86_400_000)));
       } catch (error) {
         deps.logger.error({ err: safeError(error) }, 'Sweeper: guest cart cleanup failed');
+      }
+
+      try {
+        await checkBackInStock(db, deps.shopUrl);
+      } catch (error) {
+        deps.logger.error({ err: safeError(error) }, 'Sweeper: back-in-stock check failed');
       }
 
       // Unsaved uploads: hourly, as it reads every order line's photo.

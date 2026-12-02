@@ -1,4 +1,4 @@
-export type Template = 'order_placed' | 'payment_received' | 'status_changed' | 'needs_refund' | 'payment_unverified' | 'rma_requested' | 'rma_decided' | 'question_received' | 'low_stock';
+export type Template = 'order_placed' | 'payment_received' | 'status_changed' | 'needs_refund' | 'payment_unverified' | 'rma_requested' | 'rma_decided' | 'question_received' | 'low_stock' | 'back_in_stock';
 
 export interface OrderNotice {
   number: string;
@@ -17,6 +17,8 @@ export interface OrderNotice {
   question?: { productName: string; authorName: string; text: string };
   /** Sizes that are running out (low_stock). */
   lowStock?: { name: string; size: string; left: number }[];
+  /** A size a customer asked to hear about is back (back_in_stock). */
+  backInStock?: { name: string; size: string; url: string };
 }
 
 export function escapeHtml(input: string): string {
@@ -98,6 +100,12 @@ export function render(template: Template, n: OrderNotice, channel: 'telegram' |
       const list = n.lowStock ?? [];
       subject = `Low stock: ${list.length} size(s)`;
       lines = [`📦 Running low (${list.length}):`, ...list.map((i) => `• ${i.name} (${i.size}): ${i.left} left`), 'Restock in Admin → Stock.'];
+      break;
+    }
+    case 'back_in_stock': {
+      const b = n.backInStock!;
+      subject = `Back in stock: ${b.name}`;
+      lines = [`🎉 Good news! ${b.name} in ${b.size} is back in stock.`, `Grab it before it goes again: ${b.url}`, 'Sport Heaven'];
       break;
     }
     case 'payment_unverified':

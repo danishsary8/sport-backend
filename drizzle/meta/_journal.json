@@ -162,6 +162,13 @@
       "when": 1796192221863,
       "tag": "0022_store_credit",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796192950297,
+      "tag": "0023_stock_alerts",
+      "breakpoints": true
     }
   ]
 }

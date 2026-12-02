@@ -65,6 +65,7 @@ export const cartResponse = z.strictObject({ cart: cartView });
 export const paymentMethod = z.enum(['aba_khqr', 'card', 'acleda', 'wing', 'cash_on_pickup']);
 export const quote = z.strictObject({
   cart: cartView,
+  pickupOnly: z.literal(true).optional(),
   shippingOptions: z.array(z.strictObject({ methodId: z.string(), name: z.string().nullable(), available: z.boolean(), feeCents: cents.nullable(), eta: z.string().nullable() })),
   pickupBranches: z.array(z.strictObject({ id: z.string(), name: z.string() })),
   paymentMethods: z.array(paymentMethod),

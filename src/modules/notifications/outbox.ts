@@ -83,7 +83,9 @@ export async function processOutbox(
     )
     returning id, channel, recipient, template, payload, attempts`);
   const result = { sent: 0, failed: 0, skipped: 0 };
-  for (const row of leased.rows) {
+  // UPDATE … RETURNING gives rows in no set order; send in the order they were queued (payment before status).
+  const due = [...leased.rows].sort((a, b) => Number(a.id) - Number(b.id));
+  for (const row of due) {
     const notifier = notifiers[row.channel];
     if (!notifier.configured) {
       await db.update(notificationOutbox).set({ status: 'skipped', lastError: 'not configured' }).where(eq(notificationOutbox.id, row.id));

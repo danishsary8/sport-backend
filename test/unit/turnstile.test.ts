@@ -13,7 +13,7 @@ describe('verifyTurnstile', () => {
   it('posts the secret, token and IP to Cloudflare and passes a successful check', async () => {
     const fetchImpl = reply({ success: true });
     expect(await verifyTurnstile({ secret: 's3cret', token: 'tok', ip: '1.2.3.4', fetchImpl })).toEqual({ ok: true, codes: [] });
-    const [url, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
+    const [url, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [string, RequestInit];
     expect(url).toBe(SITEVERIFY_URL);
     const sent = new URLSearchParams(String(init.body));
     expect(sent.get('secret')).toBe('s3cret');

@@ -91,3 +91,12 @@ export function requireRole(...roles: UserRole[]): RequestHandler {
     next();
   };
 }
+
+/** Shop-wide staff can access records that have no branch boundary. */
+export const requireShopWideStaff: RequestHandler = (req, _res, next) => {
+  const user = req.user;
+  if (!user || (user.role !== 'admin' && (user.role !== 'staff' || user.staffBranchId !== null))) {
+    throw new AppError('forbidden', 403, 'This action requires shop-wide staff access');
+  }
+  next();
+};

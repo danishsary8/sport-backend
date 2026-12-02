@@ -42,6 +42,8 @@ Every variable is validated at start-up. The server refuses to start, and lists 
 
 ## 3. Build and first start
 
+Run the one-time setup commands against a new shop database before routing customer traffic to it.
+
 ```bash
 docker build -t sport-backend .
 # one-off: create tables (safe to run on every deploy)
@@ -54,8 +56,9 @@ docker run --rm --env-file prod.env sport-backend node dist/db/seed/importCatalo
 docker run -d --env-file prod.env -p 3000:3000 sport-backend
 ```
 
-- **Seeding is safe to repeat:** reference data is upserted, and settings or delivery rates you changed in the admin are never overwritten.
-- **The catalog import only adds missing products:** it never overwrites admin edits.
+- On every deploy or restart, the container applies schema migrations and starts the API. The seed and catalog import are separate commands.
+- On an existing database, use admin tools for catalog and shop changes. Rerunning the starter seed can reset seeded branch details, category names, collection rules and sort orders, and restore default homepage sections if the homepage was cleared. Rerunning the catalog import can recreate a starter product whose slug was changed or deleted.
+- After initial setup, confirm the stores, catalog and payment settings in staging. Count each branch's stock before taking orders.
 
 **Cloud Run example:**
 ```bash

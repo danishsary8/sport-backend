@@ -122,6 +122,8 @@ const orderPricing = z.strictObject({
   merchandiseCents: cents,
   discountCents: cents,
   shippingCents: cents,
+  /** Store credit spent; already taken off totalCents. */
+  creditCents: cents,
   totalCents: cents,
   totalKhr: z.number().int(),
   discounts: breakdown.shape.discounts,

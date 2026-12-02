@@ -1,3 +1,4 @@
+import { restoreOrderCredit } from '../modules/credit/service.js';
 import { and, asc, eq, gt, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import type { Database } from '../db/client.js';
 import { auditLog, carts, idempotencyKeys, paymentWebhookEvents, orderItemAllocations, orderItems, orders, payments, promotions, type OrderStatus } from '../db/schema/index.js';
@@ -109,6 +110,7 @@ export async function expireOrder(deps: Omit<SweepDeps, 'notifiers' | 'logger'>,
       await tx.update(promotions).set({ usedCount: sql`greatest(0, ${promotions.usedCount} - 1)` }).where(eq(promotions.id, order.promotionId));
     }
     await releaseAllocations(tx, allocations, order.number);
+    await restoreOrderCredit(tx, order, 'expired unpaid');
     assertTransition(order.status, 'expired');
     await tx.update(orders).set({ status: 'expired', reservedUntil: null, updatedAt: sql`now()` }).where(eq(orders.id, orderId));
     await recordEvent(tx, { orderId, from: order.status, to: 'expired', kind: 'status', actor: 'system', note: 'Payment not received in time' });

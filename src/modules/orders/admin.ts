@@ -20,6 +20,7 @@ import { AppError } from '../../lib/errors.js';
 import type { Lang } from '../catalog/i18n.js';
 import { pick } from '../catalog/i18n.js';
 import { awardLoyalty, reverseLoyalty } from '../loyalty/award.js';
+import { restoreOrderCredit } from '../credit/service.js';
 import { recordEvent } from './events.js';
 import { enqueueOrderNotifications } from '../notifications/outbox.js';
 import { loadOrderView } from './load.js';
@@ -228,6 +229,8 @@ export async function cancelOrder(tx: Tx, order: OrderRow, actor: string, reason
       await enqueueOrderNotifications(tx, 'needs_refund', order.id, { reason: `paid order cancelled: ${reason}` });
     }
   }
+  // Credit spent on the order goes back as credit (any money paid on top is refunded as usual).
+  await restoreOrderCredit(tx, order, 'cancelled');
   await transitionOrder(tx, order, 'cancelled', actor, reason);
   return toClose;
 }

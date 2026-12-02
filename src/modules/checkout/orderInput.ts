@@ -46,6 +46,8 @@ export const placeOrderSchema = z
     shippingMethodId: z.enum(['pp_rider', 'province_courier']).optional(),
     paymentMethod: z.enum(PAYMENT_METHODS),
     note: z.string().trim().max(500).optional(),
+    /** Members: spend store credit on this order (up to the total). */
+    useStoreCredit: z.boolean().optional(),
     acceptTerms: z.literal(true, { error: 'Please accept the terms to place your order' }),
     lang: langSchema,
   })

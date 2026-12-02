@@ -17,6 +17,7 @@ import {
   type ProductSnapshot,
   type RmaRequestRow,
   type UserRow,
+  storeCreditLedger,
 } from '../../db/schema/index.js';
 import { AppError } from '../../lib/errors.js';
 import { pick, type Lang } from '../catalog/i18n.js';
@@ -339,7 +340,12 @@ export async function decideRma(
           await recordEvent(tx, { orderId: order.id, kind: 'flag', actor: actor.id, note: `Needs refund: return ${rma.number} approved (${money})` });
           await enqueueOrderNotifications(tx, 'needs_refund', order.id, { reason: `return ${rma.number} approved: refund ${money}` });
         } else {
-          await recordEvent(tx, { orderId: order.id, kind: 'flag', actor: actor.id, note: `Store credit to issue: ${money} (return ${rma.number})` });
+          // Store credit goes straight onto the customer's balance (once per return).
+          await tx
+            .insert(storeCreditLedger)
+            .values({ userId: rma.userId, deltaCents: rma.refundCents, reason: 'rma', rmaId: rma.id, orderId: null, note: `Return ${rma.number}`, actorUserId: actor.id })
+            .onConflictDoNothing();
+          await recordEvent(tx, { orderId: order.id, kind: 'note', actor: actor.id, note: `Store credit added: ${money} (return ${rma.number})` });
         }
       }
     }

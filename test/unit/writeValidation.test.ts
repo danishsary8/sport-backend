@@ -27,6 +27,7 @@ const BODYLESS = new Set([
   "post '/admin/media'",
   "delete '/admin/home/sections/:id'",
   "delete '/admin/brands/:id'",
+  "delete '/admin/customers/:id/notes/:noteId'",
   "delete '/admin/categories/:id'",
 ]);
 

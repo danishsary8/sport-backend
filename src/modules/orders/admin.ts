@@ -1,4 +1,4 @@
-import { and, asc, eq, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/exec.js';
 import {
@@ -108,6 +108,8 @@ async function inScope(db: Db | Tx, order: OrderRow, scope: { branchId: string |
 
 export interface AdminOrderDetail {
   order: OrderView;
+  /** The customer's profile id, when one is known. */
+  customerId: string | null;
   needsRefund: boolean;
   events: { at: string; from: string | null; to: string | null; kind: string; actor: string; actorName: string | null; note: string | null }[];
   payments: { attempt: number; method: string; status: string; amountCents: number; tranId: string; createdAt: string; updatedAt: string }[];
@@ -142,8 +144,14 @@ export async function adminOrderDetail(db: Db, number: string, scope: { branchId
     const s = item.productSnapshot as ProductSnapshot;
     (pickList[a.branchId] ??= []).push({ sku: s.sku, name: pick(s.name, opts.lang) ?? s.slug, size: s.size, color: s.color, qty: a.qty, customPrint: item.customPrint });
   }
+  // The customer's profile: their account, or for a guest order the account with the same verified phone.
+  const customerId =
+    order.userId ??
+    (await db.select({ id: users.id }).from(users).where(and(eq(users.phoneE164, order.contactPhoneE164), isNull(users.deletedAt))))[0]?.id ??
+    null;
   return {
     order: view,
+    customerId,
     needsRefund: order.needsRefund,
     events: events.map(({ e, actorName }) => ({ at: e.createdAt.toISOString(), from: e.fromStatus, to: e.toStatus, kind: e.kind, actor: e.actor, actorName, note: e.note })),
     payments: pays.map((p) => ({ attempt: p.attempt, method: p.method, status: p.status, amountCents: p.amountCents, tranId: p.providerTranId, createdAt: p.createdAt.toISOString(), updatedAt: p.updatedAt.toISOString() })),

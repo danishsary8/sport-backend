@@ -589,6 +589,59 @@ export function adminProductsRouter(ctx: AppContext): Router {
     res.json({ product: await adminView(db, id, ctx.config.assetBaseUrl) });
   });
 
+  // ---- Bulk changes ----------------------------------------------------------------------------------------
+  // One request, one transaction: every selected product changes, or none does.
+  const FLAG_KEYS = ['featured', 'bestSeller', 'newArrival', 'limitedEdition', 'signatureEdition', 'heroSpotlight'] as const;
+  const bulkSchema = z.discriminatedUnion('action', [
+    z.object({ action: z.literal('sale'), ids: z.array(z.string().uuid()).min(1).max(500), percent: z.number().int().min(5).max(90) }),
+    z.object({ action: z.literal('endSale'), ids: z.array(z.string().uuid()).min(1).max(500) }),
+    z.object({ action: z.literal('category'), ids: z.array(z.string().uuid()).min(1).max(500), category: slug }),
+    z.object({ action: z.literal('brand'), ids: z.array(z.string().uuid()).min(1).max(500), brand: slug }),
+    z.object({ action: z.literal('flag'), ids: z.array(z.string().uuid()).min(1).max(500), flag: z.enum(FLAG_KEYS), on: z.boolean() }),
+  ]);
+  router.post('/admin/products/bulk', ...admin, validate({ body: bulkSchema }), async (req, res) => {
+    const body = req.body as z.infer<typeof bulkSchema>;
+    const ids = [...new Set(body.ids)];
+    const changed = await db.transaction(async (tx) => {
+      const found = await tx.select({ id: products.id }).from(products).where(inArray(products.id, ids));
+      if (found.length !== ids.length) throw invalid('ids', 'Some products no longer exist. Reload and try again.');
+      switch (body.action) {
+        case 'sale': {
+          // The "was" price stays the original price, so running a second sale never stacks discounts.
+          const round = await priceRounder(tx);
+          const rows = await tx.select({ id: variants.id, price: variants.priceCents, was: variants.compareAtCents }).from(variants).where(inArray(variants.productId, ids));
+          for (const v of rows) {
+            const was = v.was && v.was > v.price ? v.was : v.price;
+            const price = Math.min(round(Math.round((was * (100 - body.percent)) / 100)), was - 1);
+            await tx.update(variants).set({ priceCents: Math.max(0, price), compareAtCents: was }).where(eq(variants.id, v.id));
+          }
+          return rows.length;
+        }
+        case 'endSale': {
+          const r = await tx.execute(sql`
+            update variants set price_cents = compare_at_cents, compare_at_cents = null
+            where product_id in ${sql`(${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`} and compare_at_cents is not null and compare_at_cents > price_cents`);
+          return r.rowCount ?? 0;
+        }
+        case 'category':
+        case 'brand': {
+          const set = body.action === 'category' ? { categoryId: await idOf(tx, categories, body.category, 'category') } : { brandId: await idOf(tx, brands, body.brand, 'brand') };
+          await tx.update(products).set({ ...set, updatedAt: sql`now()` }).where(inArray(products.id, ids));
+          for (const id of ids) await refreshSearchText(tx, id);
+          return ids.length;
+        }
+        case 'flag': {
+          await tx.execute(sql`
+            update products set flags = jsonb_set(flags, ${`{${body.flag}}`}::text[], ${JSON.stringify(body.on)}::jsonb, true), updated_at = now()
+            where id in ${sql`(${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`}`);
+          return ids.length;
+        }
+      }
+    });
+    ctx.logger.info({ actorId: req.user!.id, action: body.action, count: ids.length }, 'Bulk product change');
+    res.json({ action: body.action, products: ids.length, changed });
+  });
+
   // ---- Brands and categories ------------------------------------------------------------------------------
   router.get('/admin/brands', ...admin, async (_req, res) => {
     res.json({ brands: await db.select().from(brands).orderBy(asc(brands.sort), asc(brands.name)) });

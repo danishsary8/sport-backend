@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto';
 import { and, eq, isNull, lt, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
+import type { Tx } from '../../db/exec.js';
 import { idempotencyKeys } from '../../db/schema/index.js';
 import { AppError } from '../../lib/errors.js';
 
 const IN_PROGRESS_MS = 60_000;
+type Response = { status: number; body: unknown };
+type SaveCommittedResponse = (tx: Tx, response: Response) => Promise<void>;
+const inProgress = () => new AppError('request_in_progress', 409, 'This order is already being placed; please wait');
 
 /** Canonical JSON (sorted keys) hashed, so the same request always gets the same fingerprint. */
 export function requestHash(body: unknown): string {
@@ -18,21 +22,22 @@ export function requestHash(body: unknown): string {
 }
 
 /**
- * Runs fn once per (scope, key). A replay with the same request returns the stored response; a different
- * request with the same key is refused. Only successful responses are stored: after an error the key is
- * released so the customer can fix the problem and retry with it.
+ * Claims a key for order placement. Save a usable response in the order transaction so a retry can
+ * recover the order even if payment setup or the final response is interrupted after commit.
  */
 export async function withIdempotency(
   db: Db,
   scope: string,
   key: string,
   hash: string,
-  fn: () => Promise<{ status: number; body: unknown }>,
-): Promise<{ status: number; body: unknown }> {
+  fn: (saveCommittedResponse: SaveCommittedResponse) => Promise<Response>,
+): Promise<Response> {
+  const matchingKey = and(eq(idempotencyKeys.scope, scope), eq(idempotencyKeys.key, key));
+  const findClaim = async () => (await db.select().from(idempotencyKeys).where(matchingKey))[0];
   const claimed = await db.insert(idempotencyKeys).values({ scope, key, requestHash: hash }).onConflictDoNothing().returning({ createdAt: idempotencyKeys.createdAt });
   let claimAt = claimed[0]?.createdAt;
   if (claimed.length === 0) {
-    const [row] = await db.select().from(idempotencyKeys).where(and(eq(idempotencyKeys.scope, scope), eq(idempotencyKeys.key, key)));
+    const row = await findClaim();
     if (!row) return withIdempotency(db, scope, key, hash, fn);
     if (row.requestHash !== hash) {
       throw new AppError('idempotency_mismatch', 422, 'This Idempotency-Key was already used for a different request');
@@ -42,31 +47,36 @@ export async function withIdempotency(
     const takeover = await db
       .update(idempotencyKeys)
       .set({ createdAt: sql`now()` })
-      .where(and(eq(idempotencyKeys.scope, scope), eq(idempotencyKeys.key, key), lt(idempotencyKeys.createdAt, new Date(Date.now() - IN_PROGRESS_MS))))
+      .where(and(matchingKey, eq(idempotencyKeys.requestHash, hash),
+        isNull(idempotencyKeys.statusCode), lt(idempotencyKeys.createdAt, new Date(Date.now() - IN_PROGRESS_MS))))
       .returning({ createdAt: idempotencyKeys.createdAt });
-    if (takeover.length === 0) throw new AppError('request_in_progress', 409, 'This order is already being placed; please wait');
+    if (takeover.length === 0) throw inProgress();
     claimAt = takeover[0]!.createdAt;
   }
 
-  // Release only our own unfinished claim: a slow original that finished meanwhile keeps its result.
-  const release = () =>
-    db
-      .delete(idempotencyKeys)
-      .where(and(eq(idempotencyKeys.scope, scope), eq(idempotencyKeys.key, key), isNull(idempotencyKeys.statusCode), sql`date_trunc('milliseconds', ${idempotencyKeys.createdAt}) = ${claimAt!}`));
-  let result: { status: number; body: unknown };
+  const ownClaim = and(matchingKey, eq(idempotencyKeys.requestHash, hash),
+    sql`date_trunc('milliseconds', ${idempotencyKeys.createdAt}) = ${claimAt!}`);
+  const unfinished = and(ownClaim, isNull(idempotencyKeys.statusCode));
+  let result: Response;
   try {
-    result = await fn();
+    result = await fn(async (tx, response) => {
+      const [saved] = await tx.update(idempotencyKeys)
+        .set({ statusCode: response.status, response: response.body })
+        .where(unfinished)
+        .returning({ key: idempotencyKeys.key });
+      // A stale worker cannot commit an order after another worker has claimed the key.
+      if (!saved) throw inProgress();
+    });
   } catch (error) {
-    await release();
+    const [released] = await db.delete(idempotencyKeys).where(unfinished).returning({ key: idempotencyKeys.key });
+    if (!released) {
+      const current = await findClaim();
+      if (current?.requestHash === hash && current.statusCode !== null) {
+        return { status: current.statusCode, body: current.response };
+      }
+    }
     throw error;
   }
-  if (result.status >= 200 && result.status < 300) {
-    await db
-      .update(idempotencyKeys)
-      .set({ statusCode: result.status, response: result.body })
-      .where(and(eq(idempotencyKeys.scope, scope), eq(idempotencyKeys.key, key)));
-  } else {
-    await release();
-  }
+  await db.update(idempotencyKeys).set({ statusCode: result.status, response: result.body }).where(ownClaim);
   return result;
 }

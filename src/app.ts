@@ -82,6 +82,8 @@ export interface AppDeps {
   imageFetcher?: ImageFetcher;
   /** Defaults to Claude when ANTHROPIC_API_KEY is set, otherwise off (null). */
   smartSearch?: SmartSearch | null;
+  /** fetch for Cloudflare Turnstile checks; defaults to the global fetch. */
+  turnstileFetch?: typeof fetch;
 }
 
 export function createApp(deps: AppDeps): express.Express {
@@ -151,6 +153,7 @@ export function createApp(deps: AppDeps): express.Express {
     bootstrapAdmins: deps.bootstrapAdmins ?? { phones: config.bootstrapAdminPhones, emails: config.bootstrapAdminEmails },
     payments: deps.payments ?? createPaymentProvider(config),
     imageFetcher: deps.imageFetcher ?? createImageFetcher({ maxBytes: MEDIA_MAX_BYTES }),
+    turnstileFetch: deps.turnstileFetch,
     smartSearch:
       deps.smartSearch !== undefined
         ? deps.smartSearch

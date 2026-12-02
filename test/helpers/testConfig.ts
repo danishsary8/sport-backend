@@ -33,6 +33,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     notificationFromEmail: undefined,
     jobsEnabled: false,
     authTestMode: false,
+    turnstileSecretKey: undefined,
     trustProxyHops: 1,
     ...overrides,
   };

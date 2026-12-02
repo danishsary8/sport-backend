@@ -29,6 +29,8 @@ const BODYLESS = new Set([
   "delete '/admin/brands/:id'",
   "delete '/admin/customers/:id/notes/:noteId'",
   "delete '/admin/reviews/:id'",
+  // Nothing to send: the size is in the address.
+  "post '/catalog/variants/:id/alert'",
   "delete '/admin/categories/:id'",
 ]);
 

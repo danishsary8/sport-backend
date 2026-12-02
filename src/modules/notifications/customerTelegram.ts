@@ -1,8 +1,11 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import express, { Router } from 'express';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
 import type { AppContext } from '../../context.js';
-import { orders } from '../../db/schema/index.js';
+import { orders, products, stockAlerts, variants } from '../../db/schema/index.js';
+import { AppError } from '../../lib/errors.js';
+import { validate } from '../../middleware/validate.js';
 import { findOrderForAccess } from '../orders/access.js';
 
 /**
@@ -65,6 +68,23 @@ export function orderFromCode(code: string, secret: string): string | null {
   return want.length === got.length && timingSafeEqual(want, got) ? m[1]! : null;
 }
 
+/** The start code for a back-in-stock alert: "a_<alert id without dashes>_<signature>" (51 characters). */
+export const alertCode = (alertId: string, secret: string) => {
+  const hex = alertId.replaceAll('-', '');
+  return `a_${hex}_${sign(secret, `tg-alert:${hex}`, 16)}`;
+};
+
+/** The alert id in a start code, or null when the code was not made by this shop. */
+export function alertFromCode(code: string, secret: string): string | null {
+  const m = /^a_([0-9a-f]{32})_([A-Za-z0-9_-]{16})$/.exec(code.trim());
+  if (!m) return null;
+  const want = Buffer.from(sign(secret, `tg-alert:${m[1]}`, 16));
+  const got = Buffer.from(m[2]!);
+  if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
+  const h = m[1]!;
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
 /** The secret Telegram sends back with every webhook call (X-Telegram-Bot-Api-Secret-Token). */
 export const webhookSecret = (secret: string) => sign(secret, 'telegram-webhook', 40);
 
@@ -99,6 +119,31 @@ export function customerTelegramRouter(ctx: AppContext): Router {
     res.json({ available: true, url: `https://t.me/${username}?start=${linkCode(order.number, secret)}`, linked: !!order.telegramChatId });
   });
 
+  /**
+   * "Notify me when it's back" on a sold-out size: makes an alert and returns the bot link that finishes it.
+   * available: false when the shop has no Telegram bot set up.
+   */
+  router.post(
+    '/catalog/variants/:id/alert',
+    ctx.routeLimit('stock-alerts', 10),
+    ...ctx.guestOrMember,
+    validate({ params: z.object({ id: z.string().uuid() }) }),
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const bot = ctx.telegramBot;
+      const username = bot ? await bot.username() : null;
+      if (!username) return res.json({ available: false, url: null });
+      const [v] = await db
+        .select({ id: variants.id })
+        .from(variants)
+        .innerJoin(products, eq(products.id, variants.productId))
+        .where(and(eq(variants.id, String(req.params.id)), eq(variants.status, 'active'), eq(products.status, 'active')));
+      if (!v) throw new AppError('not_found', 404, 'That size was not found');
+      const [alert] = await db.insert(stockAlerts).values({ variantId: v.id, userId: req.user?.id ?? null }).returning({ id: stockAlerts.id });
+      res.status(201).json({ available: true, url: `https://t.me/${username}?start=${alertCode(alert!.id, secret)}` });
+    },
+  );
+
   /** Telegram calls this when someone writes to the bot. Always answers 200 so Telegram does not retry. */
   router.post('/webhooks/telegram', ctx.routeLimit('webhook', 60), express.json({ limit: '64kb' }), async (req, res) => {
     const given = Buffer.from(req.get('x-telegram-bot-api-secret-token') ?? '');
@@ -112,6 +157,18 @@ export function customerTelegramRouter(ctx: AppContext): Router {
     if (!bot || chatId === undefined) return;
     try {
       const code = /^\/start\s+(\S+)/.exec(text)?.[1];
+      const alertId = code ? alertFromCode(code, secret) : null;
+      if (alertId) {
+        const linked = await db.execute<{ name: string; size: string }>(sql`
+          update stock_alerts a set chat_id = ${String(chatId)}
+          from variants v join products p on p.id = v.product_id
+          where a.id = ${alertId} and v.id = a.variant_id and a.notified_at is null
+            and not exists (select 1 from stock_alerts o where o.variant_id = a.variant_id and o.chat_id = ${String(chatId)} and o.notified_at is null and o.id <> a.id)
+          returning coalesce(p.name_i18n->>'en', p.slug) as name, v.size_label as size`);
+        const row = linked.rows[0];
+        await bot.send(String(chatId), row ? `🔔 Done! We'll message you here when ${row.name} in ${row.size} is back in stock.\nSport Heaven` : "🔔 You're already on the list for this size. We'll message you when it's back.\nSport Heaven");
+        return;
+      }
       const number = code ? orderFromCode(code, secret) : null;
       if (!number) {
         await bot.send(String(chatId), 'Hi! To get updates, open your order on the Sport Heaven website and tap "Get updates on Telegram".');

@@ -45,7 +45,7 @@ export interface OrderView {
   shippingMethodId: string | null;
   pickupBranch: { id: string; name: string } | null;
   items: OrderItemView[];
-  pricing: { merchandiseCents: number; discountCents: number; shippingCents: number; totalCents: number; totalKhr: number; discounts: Breakdown['discounts']; promoCode: string | null };
+  pricing: { merchandiseCents: number; discountCents: number; shippingCents: number; creditCents: number; totalCents: number; totalKhr: number; discounts: Breakdown['discounts']; promoCode: string | null };
   note: string | null;
   reservedUntil: string | null;
   paidAt: string | null;
@@ -114,6 +114,7 @@ export function orderView(
     }),
     pricing: {
       merchandiseCents: order.merchandiseCents,
+      creditCents: order.creditCents,
       discountCents: order.discountCents,
       shippingCents: order.shippingCents,
       totalCents: order.totalCents,

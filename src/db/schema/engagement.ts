@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
-import { products, type I18n } from './catalog.js';
+import { boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { products, variants, type I18n } from './catalog.js';
 import { users } from './users.js';
 
 export const wishlistItems = pgTable(
@@ -53,3 +53,25 @@ export const salesBaseline = pgTable('sales_baseline', {
   note: text('note'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [check('sales_baseline_units_check', sql`${t.units} >= 0`)]);
+
+/**
+ * "Tell me when it's back" for one size: the customer links their Telegram chat through the shop's bot; when the
+ * size can be sold online again they get one message. Free (Telegram), no phone number or email needed.
+ */
+export const stockAlerts = pgTable(
+  'stock_alerts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    variantId: uuid('variant_id')
+      .notNull()
+      .references(() => variants.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+    chatId: text('chat_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    notifiedAt: timestamp('notified_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('stock_alerts_waiting_idx').on(t.variantId).where(sql`${t.notifiedAt} is null and ${t.chatId} is not null`),
+    uniqueIndex('stock_alerts_chat_variant_idx').on(t.variantId, t.chatId).where(sql`${t.notifiedAt} is null and ${t.chatId} is not null`),
+  ],
+);

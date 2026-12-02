@@ -9885,6 +9885,9 @@
                     "type": "string",
                     "maxLength": 500
                   },
+                  "useStoreCredit": {
+                    "type": "boolean"
+                  },
                   "acceptTerms": {
                     "type": "boolean",
                     "const": true
@@ -10135,6 +10138,11 @@
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991
                             },
+                            "creditCents": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
                             "totalCents": {
                               "type": "integer",
                               "minimum": -9007199254740991,
@@ -10186,6 +10194,7 @@
                             "merchandiseCents",
                             "discountCents",
                             "shippingCents",
+                            "creditCents",
                             "totalCents",
                             "totalKhr",
                             "discounts",
@@ -10952,6 +10961,11 @@
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991
                             },
+                            "creditCents": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
                             "totalCents": {
                               "type": "integer",
                               "minimum": -9007199254740991,
@@ -11003,6 +11017,7 @@
                             "merchandiseCents",
                             "discountCents",
                             "shippingCents",
+                            "creditCents",
                             "totalCents",
                             "totalKhr",
                             "discounts",
@@ -12284,6 +12299,11 @@
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991
                             },
+                            "creditCents": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
                             "totalCents": {
                               "type": "integer",
                               "minimum": -9007199254740991,
@@ -12335,6 +12355,7 @@
                             "merchandiseCents",
                             "discountCents",
                             "shippingCents",
+                            "creditCents",
                             "totalCents",
                             "totalKhr",
                             "discounts",
@@ -13087,6 +13108,11 @@
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991
                             },
+                            "creditCents": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
                             "totalCents": {
                               "type": "integer",
                               "minimum": -9007199254740991,
@@ -13138,6 +13164,7 @@
                             "merchandiseCents",
                             "discountCents",
                             "shippingCents",
+                            "creditCents",
                             "totalCents",
                             "totalKhr",
                             "discounts",
@@ -13869,6 +13896,11 @@
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991
                             },
+                            "creditCents": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
                             "totalCents": {
                               "type": "integer",
                               "minimum": -9007199254740991,
@@ -13920,6 +13952,7 @@
                             "merchandiseCents",
                             "discountCents",
                             "shippingCents",
+                            "creditCents",
                             "totalCents",
                             "totalKhr",
                             "discounts",

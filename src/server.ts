@@ -81,6 +81,7 @@ export async function start(env: NodeJS.ProcessEnv = process.env, hooks: { onDat
         notifiers,
         logger,
         now: () => new Date(),
+        shopUrl: config.corsOrigins[0],
       })
     : null;
 

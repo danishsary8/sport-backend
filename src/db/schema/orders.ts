@@ -95,6 +95,8 @@ export const orders = pgTable(
     merchandiseCents: integer('merchandise_cents').notNull(),
     discountCents: integer('discount_cents').notNull(),
     shippingCents: integer('shipping_cents').notNull(),
+    /** Store credit spent on this order (taken off the total). */
+    creditCents: integer('credit_cents').notNull().default(0),
     totalCents: integer('total_cents').notNull(),
     khrRate: integer('khr_rate').notNull(),
     totalKhr: integer('total_khr').notNull(),
@@ -118,8 +120,8 @@ export const orders = pgTable(
     check('orders_pickup_branch_check', sql`(${t.fulfillment} = 'pickup') = (${t.pickupBranchId} is not null)`),
     check(
       'orders_money_check',
-      sql`${t.merchandiseCents} >= 0 and ${t.discountCents} >= 0 and ${t.shippingCents} >= 0 and ${t.totalCents} >= 0
-        and ${t.totalCents} = ${t.merchandiseCents} - ${t.discountCents} + ${t.shippingCents}`,
+      sql`${t.merchandiseCents} >= 0 and ${t.discountCents} >= 0 and ${t.shippingCents} >= 0 and ${t.totalCents} >= 0 and ${t.creditCents} >= 0
+        and ${t.totalCents} = ${t.merchandiseCents} - ${t.discountCents} + ${t.shippingCents} - ${t.creditCents}`,
     ),
     index('orders_user_idx').on(t.userId, t.createdAt),
     index('orders_phone_idx').on(t.contactPhoneE164),
@@ -247,6 +249,35 @@ export const promotionRedemptions = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [index('promotion_redemptions_promo_idx').on(t.promotionId, t.userId), index('promotion_redemptions_phone_idx').on(t.promotionId, t.contactPhoneE164)],
+);
+
+/**
+ * Store credit, one row per change: + from an approved store-credit return or a staff adjustment, - when spent
+ * at checkout, + again if that order is cancelled or expires. The balance is the sum.
+ */
+export const storeCreditLedger = pgTable(
+  'store_credit_ledger',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    deltaCents: integer('delta_cents').notNull(),
+    reason: text('reason').$type<'rma' | 'admin' | 'order_spend' | 'order_restore'>().notNull(),
+    orderId: uuid('order_id').references(() => orders.id, { onDelete: 'set null' }),
+    rmaId: uuid('rma_id'),
+    note: text('note'),
+    actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('store_credit_user_idx').on(t.userId, t.createdAt),
+    check('store_credit_reason_check', sql`${t.reason} in ('rma', 'admin', 'order_spend', 'order_restore')`),
+    check('store_credit_delta_check', sql`${t.deltaCents} <> 0`),
+    // Each order spends and gets back its credit at most once; each return credits at most once.
+    uniqueIndex('store_credit_order_reason_idx').on(t.orderId, t.reason).where(sql`${t.orderId} is not null`),
+    uniqueIndex('store_credit_rma_idx').on(t.rmaId).where(sql`${t.rmaId} is not null`),
+  ],
 );
 
 export const loyaltyLedger = pgTable(

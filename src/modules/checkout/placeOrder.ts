@@ -15,6 +15,7 @@ import {
   orderItems,
   orders,
   promotions,
+  storeCreditLedger,
   type OrderRow,
   type OrderStatus,
   type ProductSnapshot,
@@ -38,6 +39,8 @@ import { signOrderToken } from './orderToken.js';
 import { startPaymentAttempt } from './paymentAttempt.js';
 import { pricedCheckout } from './pricing.js';
 import { pgCode, withSerializable } from './serializable.js';
+import { creditToUse, lockCredit } from '../credit/service.js';
+import { settleWithoutPayment } from '../payments/confirm.js';
 
 export interface CheckoutDeps {
   db: Db;
@@ -201,6 +204,11 @@ export async function placeOrder(deps: CheckoutDeps, owner: CartOwner, user: Use
     }
 
     const discountCents = pricing.merchandiseCents + (pricing.shippingCents ?? 0) - pricing.totalCents;
+    const khrRate = await settingNumber(tx, 'khr_rate', 'rate', 4100);
+    // Store credit comes off last, after discounts and delivery; the rest is paid as usual.
+    const creditCents = input.useStoreCredit && user ? creditToUse(await lockCredit(tx, user.id), pricing.totalCents) : 0;
+    const totalCents = pricing.totalCents - creditCents;
+    const totalKhr = creditCents ? Math.round((totalCents * khrRate) / 10000) * 100 : pricing.totalKhr;
     const status: OrderStatus = cash ? 'awaiting_pickup_payment' : 'pending_payment';
     const row = await insertOrderWithFreshNumber(
       tx,
@@ -219,12 +227,13 @@ export async function placeOrder(deps: CheckoutDeps, owner: CartOwner, user: Use
         merchandiseCents: pricing.merchandiseCents,
         discountCents,
         shippingCents: pricing.shippingCents ?? 0,
-        totalCents: pricing.totalCents,
-        khrRate: (await settingNumber(tx, 'khr_rate', 'rate', 4100)),
-        totalKhr: pricing.totalKhr,
+        creditCents,
+        totalCents,
+        khrRate,
+        totalKhr,
         promoCode: priced.promotionId ? pricing.promo.code : null,
         promotionId: priced.promotionId,
-        pricing: pricing as unknown as Record<string, unknown>,
+        pricing: { ...pricing, creditCents, totalCents, totalKhr } as unknown as Record<string, unknown>,
         note: input.note ?? null,
         reservedUntil: new Date(now.getTime() + holdMinutes * 60_000),
       },
@@ -279,13 +288,17 @@ export async function placeOrder(deps: CheckoutDeps, owner: CartOwner, user: Use
     await recordEvent(tx, { orderId: row.id, from: null, to: status, kind: 'status', actor: 'customer' });
     await tx.delete(cartItems).where(eq(cartItems.cartId, cart.id));
     await tx.update(carts).set({ promoCode: null, updatedAt: sql`now()` }).where(eq(carts.id, cart.id));
+    if (creditCents > 0) {
+      await tx.insert(storeCreditLedger).values({ userId: user!.id, deltaCents: -creditCents, reason: 'order_spend', orderId: row.id, note: `Spent on order ${row.number}` });
+    }
     await enqueueOrderNotifications(tx, 'order_placed', row.id);
+    if (totalCents === 0) return settleWithoutPayment(tx, row, 'Paid with store credit');
     return row;
   });
 
   let payment: PaymentView | null = null;
   let paymentError: string | null = null;
-  if (!cash) {
+  if (!cash && order.paymentStatus !== 'paid') {
     try {
       payment = await startPaymentAttempt(deps, order.id, input.paymentMethod);
     } catch (error) {

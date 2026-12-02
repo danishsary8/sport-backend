@@ -1,3 +1,4 @@
+import { restoreOrderCredit } from '../modules/credit/service.js';
 import { and, asc, eq, gt, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import type { Database } from '../db/client.js';
 import { auditLog, carts, idempotencyKeys, paymentWebhookEvents, orderItemAllocations, orderItems, orders, payments, promotions, type OrderStatus } from '../db/schema/index.js';
@@ -9,6 +10,7 @@ import { recordEvent } from '../modules/orders/events.js';
 import { assertTransition } from '../modules/orders/statusMachine.js';
 import { refreshPayment } from '../modules/payments/check.js';
 import { checkLowStock } from './lowStock.js';
+import { checkBackInStock } from './backInStock.js';
 import { applyProviderResult } from '../modules/payments/confirm.js';
 import type { PaymentProvider } from '../modules/payments/provider.js';
 import { releaseAllocations } from '../modules/stock/locking.js';
@@ -57,6 +59,8 @@ export interface SweepDeps {
   notifiers: { telegram: Notifier; email: Notifier };
   logger: Logger;
   now: () => Date;
+  /** The shop's address, for links in customer messages (the first allowed web origin). */
+  shopUrl?: string;
 }
 
 export interface SweepResult {
@@ -109,6 +113,7 @@ export async function expireOrder(deps: Omit<SweepDeps, 'notifiers' | 'logger'>,
       await tx.update(promotions).set({ usedCount: sql`greatest(0, ${promotions.usedCount} - 1)` }).where(eq(promotions.id, order.promotionId));
     }
     await releaseAllocations(tx, allocations, order.number);
+    await restoreOrderCredit(tx, order, 'expired unpaid');
     assertTransition(order.status, 'expired');
     await tx.update(orders).set({ status: 'expired', reservedUntil: null, updatedAt: sql`now()` }).where(eq(orders.id, orderId));
     await recordEvent(tx, { orderId, from: order.status, to: 'expired', kind: 'status', actor: 'system', note: 'Payment not received in time' });
@@ -238,6 +243,12 @@ export async function sweepOnce(input: SweepDeps & { shouldStop?: () => boolean 
         await db.delete(auditLog).where(lt(auditLog.createdAt, new Date(now.getTime() - 365 * 86_400_000)));
       } catch (error) {
         deps.logger.error({ err: safeError(error) }, 'Sweeper: guest cart cleanup failed');
+      }
+
+      try {
+        await checkBackInStock(db, deps.shopUrl);
+      } catch (error) {
+        deps.logger.error({ err: safeError(error) }, 'Sweeper: back-in-stock check failed');
       }
 
       // Unsaved uploads: hourly, as it reads every order line's photo.

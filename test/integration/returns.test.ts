@@ -176,7 +176,11 @@ describe('listing and staff scope', () => {
     const list = await request(ctx.app).get('/v1/admin/returns?status=requested').set(bearer(admin)).expect(200);
     expect(list.body.total).toBe(1);
     await request(ctx.app).post(`/v1/admin/returns/${created.body.return.number}/decision`).set(bearer(admin)).send({ decision: 'approve' }).expect(200);
-    const events = await q("select note from order_events where kind = 'flag'");
-    expect(events.rows.some((e) => /store credit/i.test(e.note))).toBe(true);
+    // Approving a store-credit return puts the credit on the customer's balance (once) and notes it on the order.
+    const events = await q("select note from order_events where kind = 'note'");
+    expect(events.rows.some((e) => /store credit added/i.test(e.note))).toBe(true);
+    const credit = await request(ctx.app).get('/v1/me/credit').set(bearer(member)).expect(200);
+    expect(credit.body.balanceCents).toBeGreaterThan(0);
+    expect(credit.body.history[0]).toMatchObject({ reason: 'rma' });
   });
 });

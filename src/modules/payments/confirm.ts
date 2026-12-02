@@ -1,3 +1,4 @@
+import { retakeOrderCredit } from '../credit/service.js';
 import { and, asc, eq, ne, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/exec.js';
@@ -112,6 +113,35 @@ async function fulfil(tx: Tx, order: OrderRow, payment: PaymentRow, now: Date): 
 }
 
 /**
+ * An order with nothing left to pay (store credit covered it all): taken as paid straight away, through the same
+ * steps as a confirmed payment (stock leaves the shelf, points, timeline, "payment received" message).
+ */
+export async function settleWithoutPayment(tx: Tx, order: OrderRow, note: string): Promise<OrderRow> {
+  await commitAllocations(tx, await allocationsOf(tx, order.id), order.number);
+  const printed = await tx
+    .select({ id: orderItems.id })
+    .from(orderItems)
+    .where(and(eq(orderItems.orderId, order.id), sql`${orderItems.customPrint} is not null`))
+    .limit(1);
+  const to: OrderStatus = printed.length > 0 ? 'printing' : 'confirmed';
+  const [paid] = await tx
+    .update(orders)
+    .set({ status: to, paymentStatus: 'paid', paidAt: sql`now()`, reservedUntil: null, updatedAt: sql`now()` })
+    .where(eq(orders.id, order.id))
+    .returning();
+  if (order.promotionId) {
+    await tx
+      .insert(promotionRedemptions)
+      .values({ promotionId: order.promotionId, userId: order.userId, orderId: order.id, contactPhoneE164: order.contactPhoneE164 })
+      .onConflictDoNothing();
+  }
+  await awardLoyalty(tx, paid!, (await loadRules(tx)).loyalty);
+  await recordEvent(tx, { orderId: order.id, from: order.status, to, kind: 'status', actor: 'system', note });
+  await enqueueOrderNotifications(tx, 'payment_received', order.id);
+  return paid!;
+}
+
+/**
  * The single place a provider's answer changes an order. Idempotent: payment row first, then order,
  * both locked, so the webhook, the poll and the sweeper can all call it at once.
  */
@@ -174,6 +204,7 @@ export async function applyProviderResult(deps: { db: Db; now: () => Date }, tra
       return 'approved';
     }
     if (order.status === 'expired' && (await reReserve(tx, order))) {
+      await retakeOrderCredit(tx, order);
       await fulfil(tx, order, payment, now);
       return 'approved';
     }

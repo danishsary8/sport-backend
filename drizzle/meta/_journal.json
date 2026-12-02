@@ -141,6 +141,13 @@
       "when": 1796177457354,
       "tag": "0019_customer_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796178898967,
+      "tag": "0020_audit_log",
+      "breakpoints": true
     }
   ]
 }

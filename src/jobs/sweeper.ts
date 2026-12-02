@@ -1,6 +1,6 @@
 import { and, asc, eq, gt, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import type { Database } from '../db/client.js';
-import { carts, idempotencyKeys, paymentWebhookEvents, orderItemAllocations, orderItems, orders, payments, promotions, type OrderStatus } from '../db/schema/index.js';
+import { auditLog, carts, idempotencyKeys, paymentWebhookEvents, orderItemAllocations, orderItems, orders, payments, promotions, type OrderStatus } from '../db/schema/index.js';
 import { AppError, safeError } from '../lib/errors.js';
 import type { Logger } from '../lib/logger.js';
 import type { Notifier } from '../modules/notifications/notifier.js';
@@ -234,6 +234,8 @@ export async function sweepOnce(input: SweepDeps & { shouldStop?: () => boolean 
         await db.delete(idempotencyKeys).where(lt(idempotencyKeys.createdAt, new Date(now.getTime() - 86_400_000)));
         // Webhook records are an audit trail for disputes; 90 days is plenty.
         await db.delete(paymentWebhookEvents).where(lt(paymentWebhookEvents.receivedAt, new Date(now.getTime() - 90 * 86_400_000)));
+        // The admin activity log keeps one year.
+        await db.delete(auditLog).where(lt(auditLog.createdAt, new Date(now.getTime() - 365 * 86_400_000)));
       } catch (error) {
         deps.logger.error({ err: safeError(error) }, 'Sweeper: guest cart cleanup failed');
       }

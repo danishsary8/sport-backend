@@ -11,3 +11,4 @@ export * from './orders.js';
 export * from './postPurchase.js';
 export * from './media.js';
 export * from './customerNotes.js';
+export * from './audit.js';

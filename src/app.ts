@@ -19,6 +19,13 @@ import { httpLogger } from './middleware/httpLog.js';
 import { accountRouter } from './modules/account/router.js';
 import { adminPricingRouter } from './modules/admin/pricingRouter.js';
 import { adminSettingsRouter } from './modules/admin/settingsRouter.js';
+import { adminHomeRouter } from './modules/admin/homeRouter.js';
+import { adminTaxonomyRouter } from './modules/admin/taxonomyRouter.js';
+import { adminCustomersRouter } from './modules/admin/customersRouter.js';
+import { adminReportsRouter } from './modules/admin/reportsRouter.js';
+import { adminActivityRouter } from './modules/admin/activityRouter.js';
+import { adminReorderRouter } from './modules/admin/reorderRouter.js';
+import { auditTrail } from './middleware/auditTrail.js';
 import { adminProductsRouter } from './modules/admin/productsRouter.js';
 import { adminStockRouter } from './modules/admin/stockRouter.js';
 import { adminUsersRouter } from './modules/admin/usersRouter.js';
@@ -34,6 +41,7 @@ import { adminOrdersRouter } from './modules/orders/adminRouter.js';
 import { rmaRouter } from './modules/rma/router.js';
 import { loyaltyRouter } from './modules/loyalty/router.js';
 import { questionsRouter } from './modules/questions/router.js';
+import { reviewsRouter } from './modules/reviews/router.js';
 import { adminOverviewRouter } from './modules/admin/overviewRouter.js';
 import { adminLogsRouter } from './modules/admin/logsRouter.js';
 import { systemHealthRouter } from './modules/health/system/router.js';
@@ -158,6 +166,7 @@ export function createApp(deps: AppDeps): express.Express {
     routeLimits: deps.rateLimit?.routes ?? deps.rateLimit?.enabled !== false,
     rateLimitStore: deps.rateLimitStore,
   });
+  v1.use(auditTrail(ctx.database.db, logger));
   v1.use(authRouter(ctx));
   v1.use(accountRouter(ctx));
   v1.use(geoRouter(ctx));
@@ -165,6 +174,7 @@ export function createApp(deps: AppDeps): express.Express {
   v1.use(catalogRouter(ctx));
   v1.use(smartSearchRouter(ctx));
   v1.use(questionsRouter(ctx));
+  v1.use(reviewsRouter(ctx));
   v1.use(wishlistRouter(ctx));
   v1.use(cartRouter(ctx));
   v1.use(checkoutRouter(ctx));
@@ -176,11 +186,17 @@ export function createApp(deps: AppDeps): express.Express {
   unlimited.use(webhookRouter(ctx));
   unlimited.use(publicMediaRouter(ctx));
   v1.use(adminUsersRouter(ctx));
+  v1.use(adminReorderRouter(ctx));
   v1.use(adminStockRouter(ctx));
   v1.use(adminProductsRouter(ctx));
   v1.use(adminMediaRouter(ctx));
   v1.use(adminPricingRouter(ctx));
   v1.use(adminSettingsRouter(ctx));
+  v1.use(adminHomeRouter(ctx));
+  v1.use(adminTaxonomyRouter(ctx));
+  v1.use(adminCustomersRouter(ctx));
+  v1.use(adminReportsRouter(ctx));
+  v1.use(adminActivityRouter(ctx));
   v1.use(adminOrdersRouter(ctx));
   v1.use(rmaRouter(ctx));
   v1.use(loyaltyRouter(ctx));

@@ -8,7 +8,7 @@ export const CSV_COLUMNS = ['sku', 'product_slug', 'product_name', 'brand', 'cat
 const VARIANT_STATUSES = ['active', 'inactive'];
 
 /** RFC 4180 field; a text cell that a spreadsheet would run as a formula gets a leading apostrophe. */
-function cell(value: string, text = true): string {
+export function cell(value: string, text = true): string {
   const safe = text && /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
   return /[",\r\n]/.test(safe) || safe !== value ? `"${safe.replaceAll('"', '""')}"` : safe;
 }

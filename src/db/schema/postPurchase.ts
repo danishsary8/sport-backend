@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, index, integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { check, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { branches } from './branches.js';
 import { products, variants } from './catalog.js';
 import { orderItems, orders } from './orders.js';
@@ -93,3 +93,38 @@ export const productQuestions = pgTable(
 export type RmaRequestRow = typeof rmaRequests.$inferSelect;
 export type RmaItemRow = typeof rmaItems.$inferSelect;
 export type ProductQuestionRow = typeof productQuestions.$inferSelect;
+
+export type ReviewStatus = 'pending' | 'published' | 'hidden';
+
+/** A star rating and short review from a customer who bought the product (one per customer per product). */
+export const productReviews = pgTable(
+  'product_reviews',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    rating: integer('rating').notNull(),
+    title: text('title'),
+    body: text('body').notNull(),
+    size: text('size'),
+    status: text('status').$type<ReviewStatus>().notNull().default('pending'),
+    reply: text('reply'),
+    repliedBy: uuid('replied_by').references(() => users.id, { onDelete: 'set null' }),
+    repliedAt: timestamp('replied_at', { withTimezone: true }),
+    moderatedBy: uuid('moderated_by').references(() => users.id, { onDelete: 'set null' }),
+    moderatedAt: timestamp('moderated_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    check('product_reviews_status_check', sql`${t.status} in ('pending', 'published', 'hidden')`),
+    check('product_reviews_rating_check', sql`${t.rating} between 1 and 5`),
+    uniqueIndex('product_reviews_product_user_idx').on(t.productId, t.userId),
+    index('product_reviews_product_status_idx').on(t.productId, t.status, t.createdAt),
+  ],
+);
+export type ProductReviewRow = typeof productReviews.$inferSelect;

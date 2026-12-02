@@ -476,6 +476,31 @@
                               "type": "string"
                             }
                           },
+                          "rating": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "average": {
+                                    "type": "number"
+                                  },
+                                  "count": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "average",
+                                  "count"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "availability": {
                             "type": "string",
                             "enum": [
@@ -511,6 +536,7 @@
                           "badges",
                           "colors",
                           "sizes",
+                          "rating",
                           "availability",
                           "lowStockCount"
                         ],
@@ -1264,6 +1290,31 @@
                             "type": "string"
                           }
                         },
+                        "rating": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "average": {
+                                  "type": "number"
+                                },
+                                "count": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "average",
+                                "count"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "availability": {
                           "type": "string",
                           "enum": [
@@ -1549,6 +1600,31 @@
                                   "type": "string"
                                 }
                               },
+                              "rating": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "average": {
+                                        "type": "number"
+                                      },
+                                      "count": {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      }
+                                    },
+                                    "required": [
+                                      "average",
+                                      "count"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "availability": {
                                 "type": "string",
                                 "enum": [
@@ -1584,6 +1660,7 @@
                               "badges",
                               "colors",
                               "sizes",
+                              "rating",
                               "availability",
                               "lowStockCount"
                             ],
@@ -1648,6 +1725,7 @@
                         "badges",
                         "colors",
                         "sizes",
+                        "rating",
                         "availability",
                         "lowStockCount",
                         "shortName",
@@ -2151,6 +2229,31 @@
                                         "type": "string"
                                       }
                                     },
+                                    "rating": {
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "average": {
+                                              "type": "number"
+                                            },
+                                            "count": {
+                                              "type": "integer",
+                                              "minimum": -9007199254740991,
+                                              "maximum": 9007199254740991
+                                            }
+                                          },
+                                          "required": [
+                                            "average",
+                                            "count"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
                                     "availability": {
                                       "type": "string",
                                       "enum": [
@@ -2186,6 +2289,7 @@
                                     "badges",
                                     "colors",
                                     "sizes",
+                                    "rating",
                                     "availability",
                                     "lowStockCount"
                                   ],
@@ -2808,6 +2912,31 @@
                               "type": "string"
                             }
                           },
+                          "rating": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "average": {
+                                    "type": "number"
+                                  },
+                                  "count": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "average",
+                                  "count"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "availability": {
                             "type": "string",
                             "enum": [
@@ -2843,6 +2972,7 @@
                           "badges",
                           "colors",
                           "sizes",
+                          "rating",
                           "availability",
                           "lowStockCount"
                         ],
@@ -5462,6 +5592,31 @@
                               "type": "string"
                             }
                           },
+                          "rating": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "average": {
+                                    "type": "number"
+                                  },
+                                  "count": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "average",
+                                  "count"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "availability": {
                             "type": "string",
                             "enum": [
@@ -5497,6 +5652,7 @@
                           "badges",
                           "colors",
                           "sizes",
+                          "rating",
                           "availability",
                           "lowStockCount"
                         ],

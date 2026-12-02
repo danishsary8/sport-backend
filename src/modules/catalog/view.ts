@@ -16,6 +16,7 @@ export interface ProductCard {
   badges: string[];
   colors: { name: string; swatchHex: string | null }[];
   sizes: string[];
+  rating: { average: number; count: number } | null;
   availability: Availability;
   lowStockCount: number | null;
 }
@@ -57,6 +58,7 @@ export function toCard(row: ListedRow, lang: Lang, assetBase: string): ProductCa
     badges,
     colors: row.colors ?? [],
     sizes: row.sizes ?? [],
+    rating: row.rating ? { average: Number(row.rating.average), count: Number(row.rating.count) } : null,
     ...availabilityOf(row.units),
   };
 }

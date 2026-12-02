@@ -41,6 +41,7 @@ import { adminOrdersRouter } from './modules/orders/adminRouter.js';
 import { rmaRouter } from './modules/rma/router.js';
 import { loyaltyRouter } from './modules/loyalty/router.js';
 import { questionsRouter } from './modules/questions/router.js';
+import { reviewsRouter } from './modules/reviews/router.js';
 import { adminOverviewRouter } from './modules/admin/overviewRouter.js';
 import { adminLogsRouter } from './modules/admin/logsRouter.js';
 import { systemHealthRouter } from './modules/health/system/router.js';
@@ -173,6 +174,7 @@ export function createApp(deps: AppDeps): express.Express {
   v1.use(catalogRouter(ctx));
   v1.use(smartSearchRouter(ctx));
   v1.use(questionsRouter(ctx));
+  v1.use(reviewsRouter(ctx));
   v1.use(wishlistRouter(ctx));
   v1.use(cartRouter(ctx));
   v1.use(checkoutRouter(ctx));

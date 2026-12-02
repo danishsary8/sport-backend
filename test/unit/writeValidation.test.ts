@@ -28,6 +28,7 @@ const BODYLESS = new Set([
   "delete '/admin/home/sections/:id'",
   "delete '/admin/brands/:id'",
   "delete '/admin/customers/:id/notes/:noteId'",
+  "delete '/admin/reviews/:id'",
   "delete '/admin/categories/:id'",
 ]);
 

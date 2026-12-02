@@ -6,7 +6,7 @@ import { seed } from '../../src/db/seed/index.js';
 import { createLogger } from '../../src/lib/logger.js';
 import { bearer, memberApp } from '../helpers/app.js';
 import { setProductStock, withCatalog } from '../helpers/catalog.js';
-import { BOOT, guestOrder, idem, JERSEY, PAYMENTS_DEFAULT, phnomPenhAddress, setStockAt, variantId } from '../helpers/checkout.js';
+import { BOOT, guestOrder, idem, JERSEY, PAYMENTS_DEFAULT, phnomPenhAddress, setStockAt, staffToken, variantId } from '../helpers/checkout.js';
 import { closeTestDb, testDb } from '../helpers/db.js';
 
 let database: Database;
@@ -234,6 +234,38 @@ describe('POST /v1/orders — guest', () => {
     } finally {
       await setPayments(PAYMENTS_DEFAULT);
     }
+  });
+
+  it('runs a cash pilot only for counted stock at the selected branch', async () => {
+    ctx = memberApp(database, undefined, { config: { paymentsCashOnly: true, pickupPilotBranchId: 'sonthormuk' } });
+    await q("update stock set needs_count = true where variant_id = $1 and branch_id = 'sonthormuk'", [v.jerseyM]);
+    const agent = await guestWithBag([{ variantId: v.jerseyM, qty: 1 }]);
+    const quote = await agent.post('/v1/checkout/quote').send({ fulfillment: 'pickup', pickupBranchId: 'sonthormuk' }).expect(200);
+    expect(quote.body.pickupBranches.map((branch: { id: string }) => branch.id)).toEqual(['sonthormuk']);
+    expect(quote.body.shippingOptions).toEqual([]);
+    expect(quote.body.paymentMethods).toEqual(['cash_on_pickup']);
+    expect(quote.body.cart.checkoutReady).toBe(false);
+    const delivery = await agent.post('/v1/checkout/quote').send({ fulfillment: 'delivery', shippingMethodId: 'pp_rider', provinceCode: '12' }).expect(200);
+    expect(delivery.body.paymentMethods).toEqual([]);
+    const branches = await agent.get('/v1/branches').expect(200);
+    expect(branches.body.branches.filter((branch: { pickupEnabled: boolean }) => branch.pickupEnabled).map((branch: { id: string }) => branch.id)).toEqual(['sonthormuk']);
+
+    const pickup = (pickupBranchId: string) => guestOrder(address, { fulfillment: 'pickup', pickupBranchId, address: undefined, shippingMethodId: undefined, paymentMethod: 'cash_on_pickup' });
+    await agent.post('/v1/orders').set(idem()).send(pickup('sensok')).expect(400);
+    await agent.post('/v1/orders').set(idem()).send(pickup('sonthormuk')).expect(409);
+    const staff = await staffToken(ctx.app, database, ctx.fake, 'pilot-staff', 'staff', 'sonthormuk');
+    await request(ctx.app).post('/v1/admin/stock/count').set(bearer(staff)).send({ variantId: v.jerseyM, branchId: 'sonthormuk', count: 9, note: 'Pilot opening count' }).expect(200);
+    const otherStore = await agent.post('/v1/checkout/quote').send({ fulfillment: 'pickup', pickupBranchId: 'sensok' }).expect(200);
+    expect(otherStore.body).toMatchObject({ cart: { checkoutReady: false }, paymentMethods: [] });
+    const countedDelivery = await agent.post('/v1/checkout/quote').send({ fulfillment: 'delivery', shippingMethodId: 'pp_rider', provinceCode: '12' }).expect(200);
+    expect(countedDelivery.body).toMatchObject({ cart: { checkoutReady: false }, paymentMethods: [] });
+    const credit = await agent.post('/v1/orders').set(idem()).send({ ...pickup('sonthormuk'), useStoreCredit: true }).expect(400);
+    expect(credit.body.error.code).toBe('store_credit_unavailable');
+    const placed = await agent.post('/v1/orders').set(idem()).send(pickup('sonthormuk')).expect(201);
+    expect(placed.body.payment).toBeNull();
+    expect(placed.body.order.status).toBe('awaiting_pickup_payment');
+    const collected = await request(ctx.app).post(`/v1/admin/orders/${placed.body.order.number}/collect-cash`).set(bearer(staff)).expect(200);
+    expect(collected.body.order).toMatchObject({ status: 'completed', paymentStatus: 'paid' });
   });
 
   it('never writes the customer phone into the logs', async () => {

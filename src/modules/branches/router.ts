@@ -2,6 +2,7 @@ import { asc } from 'drizzle-orm';
 import { Router } from 'express';
 import type { AppContext } from '../../context.js';
 import { branches } from '../../db/schema/index.js';
+import { allowsPickup } from './pickup.js';
 
 export function branchesRouter(ctx: AppContext): Router {
   const router = Router();
@@ -22,7 +23,7 @@ export function branchesRouter(ctx: AppContext): Router {
         landmarks: b.landmarks,
         lat: b.lat,
         lng: b.lng,
-        pickupEnabled: b.pickupEnabled,
+        pickupEnabled: allowsPickup(b, ctx.config.pickupPilotBranchId),
       })),
     });
   });

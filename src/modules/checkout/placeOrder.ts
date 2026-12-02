@@ -24,6 +24,7 @@ import {
 } from '../../db/schema/index.js';
 import { AppError } from '../../lib/errors.js';
 import { assertHierarchy } from '../account/addresses.js';
+import { allowsPickup } from '../branches/pickup.js';
 import { findCart } from '../cart/service.js';
 import type { CartOwner } from '../cart/owner.js';
 import { enqueueOrderNotifications } from '../notifications/outbox.js';
@@ -160,9 +161,12 @@ export async function placeOrder(
   if (!availablePaymentMethods(enabled, input.fulfillment).includes(input.paymentMethod)) {
     throw new AppError('payment_method_unavailable', 400, 'That payment method is not available for this order');
   }
+  if (config.pickupPilotBranchId && input.useStoreCredit) {
+    throw new AppError('store_credit_unavailable', 400, 'Store credit is unavailable for cash pickup during the pilot');
+  }
   if (input.fulfillment === 'pickup') {
-    const [branch] = await db.select().from(branches).where(and(eq(branches.id, input.pickupBranchId!), eq(branches.pickupEnabled, true)));
-    if (!branch) throw new AppError('validation_failed', 400, 'Validation failed', [{ path: 'pickupBranchId', message: 'Choose a store that offers pickup' }]);
+    const [branch] = await db.select({ id: branches.id, pickupEnabled: branches.pickupEnabled }).from(branches).where(eq(branches.id, input.pickupBranchId!));
+    if (!branch || !allowsPickup(branch, config.pickupPilotBranchId)) throw new AppError('validation_failed', 400, 'Validation failed', [{ path: 'pickupBranchId', message: 'Choose a store that offers pickup' }]);
   }
   const shipAddress = await shipAddressFor(db, input, user);
   const cash = input.paymentMethod === 'cash_on_pickup';
@@ -180,6 +184,7 @@ export async function placeOrder(
       lang: input.lang,
       assetBase: config.assetBaseUrl,
       now,
+      countedStockBranchId: config.pickupPilotBranchId,
     });
     if (!cart || priced.items.length === 0) throw new AppError('cart_empty', 400, 'Your bag is empty');
     const { view, pricing } = priced;

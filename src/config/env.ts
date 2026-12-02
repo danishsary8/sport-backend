@@ -35,6 +35,8 @@ export interface Config {
   bakong: BakongSettings | undefined;
   /** Production may run without an online payment service only when the shop takes cash on pickup alone. */
   paymentsCashOnly: boolean;
+  /** Restrict cash pickup checkout to the selected pilot branch and counted stock. */
+  pickupPilotBranchId?: string;
   /** This API's public base URL (dev payment pages link back to it). */
   publicApiUrl: string;
   telegramBotToken: string | undefined;
@@ -143,6 +145,7 @@ const envSchema = z
     PAYWAY_RETURN_URL: optionalText.pipe(z.string().url().optional()),
     PAYWAY_CONTINUE_URL: optionalText.pipe(z.string().url().optional()),
     PAYMENT_METHODS_CASH_ONLY: booleanText,
+    PICKUP_PILOT_BRANCH_ID: optionalText.pipe(z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, 'must be a branch ID').optional()),
     BAKONG_TOKEN: optionalText,
     BAKONG_ACCOUNT_ID: optionalText.pipe(z.string().regex(/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/, 'must look like name@bank, e.g. sportcastle@aba').max(32).optional()),
     BAKONG_MERCHANT_NAME: optionalText.pipe(z.string().regex(/^[\x20-\x7E]+$/, 'must be plain English letters, numbers and spaces').max(25).optional()),
@@ -162,6 +165,9 @@ const envSchema = z
     AUTH_TEST_MODE: booleanText,
   })
   .superRefine((env, ctx) => {
+    if (env.PICKUP_PILOT_BRANCH_ID && !env.PAYMENT_METHODS_CASH_ONLY) {
+      ctx.addIssue({ code: 'custom', path: ['PICKUP_PILOT_BRANCH_ID'], message: 'requires PAYMENT_METHODS_CASH_ONLY=true' });
+    }
     if (env.NODE_ENV === 'production' && env.CORS_ORIGINS.length === 0) {
       ctx.addIssue({
         code: 'custom',
@@ -263,6 +269,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
           }
         : undefined,
     paymentsCashOnly: e.PAYMENT_METHODS_CASH_ONLY ?? false,
+    pickupPilotBranchId: e.PICKUP_PILOT_BRANCH_ID,
     publicApiUrl: publicApiUrlOf(e),
     telegramBotToken: e.TELEGRAM_BOT_TOKEN,
     telegramChatId: e.TELEGRAM_CHAT_ID,

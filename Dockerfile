@@ -20,5 +20,5 @@ COPY drizzle ./drizzle
 COPY docker-start.sh ./docker-start.sh
 USER node
 EXPOSE 3000
-# Applies migrations and seeds (safe to repeat), then starts the API.
+# Applies migrations, then starts the API. See docs/DEPLOYMENT.md for initial shop setup.
 CMD ["sh", "docker-start.sh"]

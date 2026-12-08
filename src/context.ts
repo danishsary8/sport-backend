@@ -8,6 +8,7 @@ import type { PaymentProvider } from './modules/payments/provider.js';
 import type { ImageFetcher } from './modules/admin/remoteImage.js';
 import type { SmartSearch } from './modules/search/smartSearch.js';
 import type { Notifier } from './modules/notifications/notifier.js';
+import { HumanPasses } from './modules/auth/humanPass.js';
 import { optionalAuth, optionalUser, requireAuth, requireUser } from './middleware/auth.js';
 import { createRateLimitMiddleware, DEFAULT_RATE_LIMIT_WINDOW_MS, InMemoryRateLimitStore, type RateLimitStore } from './middleware/rateLimit.js';
 import type { BootstrapAdmins } from './modules/users/repo.js';
@@ -29,6 +30,8 @@ export interface AppContext {
   smartSearch: SmartSearch | null;
   /** fetch used for Cloudflare Turnstile checks (tests pass a stand-in). Defaults to the global fetch. */
   turnstileFetch?: typeof fetch;
+  /** Issues and redeems human passes; null when Turnstile is off (no TURNSTILE_SECRET_KEY). */
+  humanPasses: HumanPasses | null;
   /** requireAuth + requireUser: the route needs a signed-in, non-deleted user. */
   member: RequestHandler[];
   /** Guests allowed; with a valid token, req.auth and req.user are set (deleted accounts rejected). */
@@ -40,11 +43,14 @@ export interface AppContext {
   routeLimit(bucket: string, maxPerMinute: number, by?: 'ip' | 'user'): RequestHandler;
 }
 
-export function createContext(deps: Omit<AppContext, 'member' | 'guestOrMember' | 'routeLimit'> & { routeLimits?: boolean; rateLimitStore?: RateLimitStore }): AppContext {
+export function createContext(deps: Omit<AppContext, 'member' | 'guestOrMember' | 'routeLimit' | 'humanPasses'> & { routeLimits?: boolean; rateLimitStore?: RateLimitStore }): AppContext {
   const { routeLimits = true, rateLimitStore, ...rest } = deps;
   const store = rateLimitStore ?? new InMemoryRateLimitStore();
+  // Its own key, so a pass can never be mistaken for another signed value (e.g. the bag cookie).
+  const humanPasses = rest.config.turnstileSecretKey ? new HumanPasses(`${rest.config.cookieSecret}:human-pass`) : null;
   return {
     ...rest,
+    humanPasses,
     routeLimit: (bucket, maxPerMinute, by = 'ip') =>
       routeLimits
         ? createRateLimitMiddleware({
@@ -55,7 +61,7 @@ export function createContext(deps: Omit<AppContext, 'member' | 'guestOrMember' 
             ...(by === 'user' ? { keyGenerator: (req) => `user:${req.user?.id ?? ''}`, skip: (req) => !req.user } : {}),
           })
         : (_req, _res, next) => next(),
-    member: [requireAuth(deps.identity), requireUser(deps.database.db, deps.bootstrapAdmins, deps.identity)],
-    guestOrMember: [optionalAuth(deps.identity), optionalUser(deps.database.db, deps.bootstrapAdmins)],
+    member: [requireAuth(deps.identity), requireUser(deps.database.db, deps.bootstrapAdmins, deps.identity, humanPasses)],
+    guestOrMember: [optionalAuth(deps.identity), optionalUser(deps.database.db, deps.bootstrapAdmins, humanPasses)],
   };
 }

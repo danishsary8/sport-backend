@@ -1,6 +1,7 @@
 import { and, eq, getTableColumns, ne, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { users, type UserRow } from '../../db/schema/index.js';
+import { AppError } from '../../lib/errors.js';
 import type { AuthClaims } from '../../lib/identity.js';
 
 export interface BootstrapAdmins {
@@ -16,11 +17,13 @@ export function isBootstrapAdmin(claims: AuthClaims, bootstrap: BootstrapAdmins)
 /**
  * Creates or refreshes the user for a verified token in one statement, so concurrent first
  * requests can't create duplicates. Deleted users are never revived (returns their row untouched).
+ * `canCreate` is asked only when the token's user is new; when it says no, nothing is saved.
  */
 export async function upsertFromClaims(
   db: Db,
   claims: AuthClaims,
   bootstrap: BootstrapAdmins,
+  opts: { canCreate?: () => boolean } = {},
 ): Promise<{ user: UserRow; created: boolean }> {
   const verifiedEmail = claims.email && claims.emailVerified ? claims.email.toLowerCase() : null;
   const promote = isBootstrapAdmin(claims, bootstrap);
@@ -71,6 +74,10 @@ export async function upsertFromClaims(
     const row = rows[0];
     if (row) {
       const { created, ...user } = row;
+      // Throwing here rolls the insert back.
+      if (created && opts.canCreate && !opts.canCreate()) {
+        throw new AppError('human_check_required', 403, 'Finish the security check on the sign-in page to create your account.');
+      }
       return { user, created };
     }
     const [existing] = await tx.select().from(users).where(eq(users.firebaseUid, claims.uid));

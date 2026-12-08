@@ -189,6 +189,10 @@ const envSchema = z
     if (env.NODE_ENV === 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(publicApiUrlOf(env))) {
       ctx.addIssue({ code: 'custom', path: ['PUBLIC_API_URL'], message: "must be this API's public address in production (uploaded photos are served from it)" });
     }
+    // Without it the sign-in bot check is silently skipped.
+    if (env.NODE_ENV === 'production' && env.TURNSTILE_SECRET_KEY === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['TURNSTILE_SECRET_KEY'], message: 'is required in production' });
+    }
     if (env.NODE_ENV === 'production' && env.AUTH_TEST_MODE) {
       ctx.addIssue({ code: 'custom', path: ['AUTH_TEST_MODE'], message: 'must not be enabled in production' });
     }

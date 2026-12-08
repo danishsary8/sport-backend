@@ -36,11 +36,17 @@ describe('loadConfig', () => {
     expect(issuesFor({ ...base, COOKIE_SECRET: 'short' }).join('\n')).toContain('COOKIE_SECRET');
   });
 
+  it('requires TURNSTILE_SECRET_KEY in production but not in development', () => {
+    expect(issuesFor({ ...base, NODE_ENV: 'production' }).join('\n')).toContain('TURNSTILE_SECRET_KEY');
+    expect(loadConfig(base).turnstileSecretKey).toBeUndefined();
+  });
+
   it('requires CORS_ORIGINS in production and defaults SSL on', () => {
     expect(issuesFor({ ...base, NODE_ENV: 'production' }).join('\n')).toContain('CORS_ORIGINS');
     const cfg = loadConfig({
       ...base,
       NODE_ENV: 'production',
+      TURNSTILE_SECRET_KEY: 'turnstile-secret',
       CORS_ORIGINS: 'https://shop.example',
       PUBLIC_API_URL: 'https://api.shop.example',
       FIREBASE_PROJECT_ID: 'p',
@@ -58,6 +64,7 @@ describe('loadConfig', () => {
     const prod = {
       ...base,
       NODE_ENV: 'production',
+      TURNSTILE_SECRET_KEY: 'turnstile-secret',
       CORS_ORIGINS: 'https://shop.example',
       PUBLIC_API_URL: 'https://api.shop.example',
       FIREBASE_PROJECT_ID: 'p',
@@ -135,6 +142,7 @@ describe('loadConfig', () => {
     const env = {
       ...base,
       NODE_ENV: 'production',
+      TURNSTILE_SECRET_KEY: 'turnstile-secret',
       CORS_ORIGINS: 'https://shop.example',
       PUBLIC_API_URL: 'https://api.shop.example',
       COOKIE_SECRET: 'change-me-to-32-or-more-random-characters',

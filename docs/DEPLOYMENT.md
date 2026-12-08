@@ -25,6 +25,7 @@ Every variable is validated at start-up. The server refuses to start, and lists 
 | `LOG_LEVEL` | optional (`info`) | `debug` adds detail; logs never contain phones, emails, addresses or tokens. |
 | `FIREBASE_PROJECT_ID` | **required** | The Firebase project id. |
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | **required** | The service-account key JSON, on one line (needed to check revoked tokens and delete accounts). |
+| `TURNSTILE_SECRET_KEY` | **required** | Cloudflare Turnstile secret key for the sign-in bot check (Cloudflare → Turnstile → your widget). Pair it with `VITE_TURNSTILE_SITE_KEY` in the shop. |
 | `BOOTSTRAP_ADMIN_PHONES` / `BOOTSTRAP_ADMIN_EMAILS` | recommended | People who become admin when they sign in (your own number). |
 | `ASSET_BASE_URL` | recommended | Where product photos live, e.g. `https://cdn.sportcastle.com.kh/` (default `/assets/`, served by the shop). |
 | `PAYWAY_MERCHANT_ID`, `PAYWAY_API_KEY` | **required** (unless cash only) | From ABA. |

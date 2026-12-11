@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
-import type { Tx } from '../../db/exec.js';
+import type { Exec, Tx } from '../../db/exec.js';
 import {
   branches,
   loyaltyLedger,
@@ -67,6 +67,8 @@ export interface RmaView {
   resolution: string;
   status: string;
   refundCents: number;
+  /** The part of refundCents that goes back as store credit; the rest is money. Expected until decided. */
+  creditCents: number;
   note: string | null;
   items: { orderItemId: string; name: string; size: string; qty: number; reason: string; refundCents: number; exchangeSize: string | null }[];
   createdAt: string;
@@ -85,14 +87,28 @@ async function rmaViews(db: Db | Tx, rows: RmaRequestRow[], lang: Lang): Promise
     .innerJoin(orderItems, eq(orderItems.id, rmaItems.orderItemId))
     .leftJoin(variants, eq(variants.id, rmaItems.exchangeVariantId))
     .where(inArray(rmaItems.rmaId, ids));
-  const numbers = await db.select({ id: orders.id, number: orders.number }).from(orders).where(inArray(orders.id, [...new Set(rows.map((r) => r.orderId))]));
-  const numberOf = new Map(numbers.map((n) => [n.id, n.number]));
+  const orderRows = await db.select().from(orders).where(inArray(orders.id, [...new Set(rows.map((r) => r.orderId))]));
+  const orderOf = new Map(orderRows.map((o) => [o.id, o]));
+  const ledger = await db
+    .select({ rmaId: storeCreditLedger.rmaId, cents: storeCreditLedger.deltaCents })
+    .from(storeCreditLedger)
+    .where(and(inArray(storeCreditLedger.rmaId, ids), eq(storeCreditLedger.reason, 'rma')));
+  const creditOf = new Map<string, number>();
+  for (const r of rows) {
+    const order = orderOf.get(r.orderId);
+    let credit = 0;
+    if (r.status === 'approved') credit = ledger.find((l) => l.rmaId === r.id)?.cents ?? 0;
+    else if (r.status === 'requested' && r.resolution === 'store_credit') credit = r.refundCents;
+    else if (r.status === 'requested' && r.resolution === 'refund' && order) credit = await creditShareOf(db, order, r);
+    creditOf.set(r.id, credit);
+  }
   return rows.map((r) => ({
     number: r.number,
-    orderNumber: numberOf.get(r.orderId) ?? '',
+    orderNumber: orderOf.get(r.orderId)?.number ?? '',
     resolution: r.resolution,
     status: r.status,
     refundCents: r.refundCents,
+    creditCents: creditOf.get(r.id) ?? 0,
     note: r.note,
     items: items
       .filter((i) => i.item.rmaId === r.id)
@@ -278,7 +294,7 @@ export async function adminRma(db: Db, branchId: string | null, number: string, 
  * The part of a return's refund that was paid with store credit, in the order's credit : money ratio.
  * Worked out over all of the order's approved returns together, so their parts add up exactly.
  */
-async function creditShareOf(tx: Tx, order: OrderRow, rma: { id: string; refundCents: number }): Promise<number> {
+async function creditShareOf(tx: Exec, order: OrderRow, rma: { id: string; refundCents: number }): Promise<number> {
   if (order.creditCents <= 0) return 0;
   const [prior] = await tx
     .select({ cents: sql<number>`coalesce(sum(${rmaRequests.refundCents}), 0)::int` })

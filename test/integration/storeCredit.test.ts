@@ -113,8 +113,11 @@ describe('store credit', () => {
     const ask = (qty: number) =>
       request(ctx.app).post('/v1/me/returns').set(bearer(member)).send({ orderNumber: number, resolution: 'refund', items: [{ orderItemId: item.id, qty, reason: 'Too big' }] }).expect(201);
     const approve = async (qty: number) => {
-      const rma = (await ask(qty)).body.return.number;
-      await request(ctx.app).post(`/v1/admin/returns/${rma}/decision`).set(bearer(admin)).send({ decision: 'approve' }).expect(200);
+      const asked = (await ask(qty)).body.return;
+      const decided = (await request(ctx.app).post(`/v1/admin/returns/${asked.number}/decision`).set(bearer(admin)).send({ decision: 'approve' }).expect(200)).body.return;
+      // Staff see the expected split before deciding, and it is what the decision gives back.
+      expect(asked.creditCents).toBeGreaterThan(0);
+      expect(decided.creditCents).toBe(asked.creditCents);
     };
 
     // Two separate returns of one unit each: together they give back the whole line.
@@ -128,6 +131,8 @@ describe('store credit', () => {
     expect(back + owed).toBe(line);
     expect(back).toBe(Math.round((line * credit) / (credit + cash)));
     expect(owed).toBeLessThanOrEqual(cash);
+    const listed = (await request(ctx.app).get('/v1/me/returns').set(bearer(member)).expect(200)).body.returns as { creditCents: number }[];
+    expect(listed.reduce((sum, r) => sum + r.creditCents, 0)).toBe(back);
   });
   it('a return of goods paid with credit takes back no points and no spend the order never earned', async () => {
     await giveCredit(100_000).expect(200);

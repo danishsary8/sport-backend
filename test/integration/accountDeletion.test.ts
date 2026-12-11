@@ -4,7 +4,7 @@ import type { Database } from '../../src/db/client.js';
 import { seed } from '../../src/db/seed/index.js';
 import { bearer, memberApp } from '../helpers/app.js';
 import { withCatalog } from '../helpers/catalog.js';
-import { guestOrder, idem, JERSEY, payOrder, phnomPenhAddress, setStockAt, variantId } from '../helpers/checkout.js';
+import { guestOrder, idem, staffToken, JERSEY, payOrder, phnomPenhAddress, setStockAt, variantId } from '../helpers/checkout.js';
 import { closeTestDb, testDb } from '../helpers/db.js';
 
 let database: Database;
@@ -34,6 +34,18 @@ async function memberWithOrder(uid: string) {
   const placed = await request(ctx.app).post('/v1/orders').set(bearer(token)).set(idem()).send(guestOrder(address, { note: 'Call before delivery' })).expect(201);
   return { token, number: placed.body.order.number as string, tranId: placed.body.payment.tranId as string };
 }
+
+describe('deleting a staff account', () => {
+  it('refuses while the account holds a staff role, so no store loses its last admin', async () => {
+    for (const role of ['staff', 'admin'] as const) {
+      const token = await staffToken(ctx.app, database, ctx.fake, `del-${role}`, role, role === 'staff' ? 'sonthormuk' : null);
+      const res = await request(ctx.app).delete('/v1/me').set(bearer(token)).expect(409);
+      expect(res.body.error.code).toBe('staff_account');
+      const { rows } = await q('select deleted_at, role from users where firebase_uid = $1', [`del-${role}`]);
+      expect(rows[0]).toEqual({ deleted_at: null, role });
+    }
+  });
+});
 
 describe('deleting an account with orders', () => {
   it('waits until every order is finished', async () => {

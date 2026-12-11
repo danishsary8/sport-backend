@@ -3,7 +3,7 @@ import express, { Router } from 'express';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AppContext } from '../../context.js';
-import { orders, products, stockAlerts, variants } from '../../db/schema/index.js';
+import { products, stockAlerts, variants } from '../../db/schema/index.js';
 import { AppError } from '../../lib/errors.js';
 import { validate } from '../../middleware/validate.js';
 import { findOrderForAccess } from '../orders/access.js';
@@ -174,8 +174,19 @@ export function customerTelegramRouter(ctx: AppContext): Router {
         await bot.send(String(chatId), 'Hi! To get updates, open your order on the Sport Heaven website and tap "Get updates on Telegram".');
         return;
       }
-      const [order] = await db.update(orders).set({ telegramChatId: String(chatId) }).where(eq(orders.number, number)).returning({ status: orders.status });
+      // The start code does not expire, so a shared link moves the updates; the chat that had them is told.
+      const moved = await db.execute<{ status: string; previous: string | null }>(sql`
+        update orders o set telegram_chat_id = ${String(chatId)}
+        from (select id, telegram_chat_id as previous from orders where number = ${number} for update) before
+        where o.id = before.id
+        returning o.status, before.previous`);
+      const order = moved.rows[0];
       if (!order) return;
+      if (order.previous && order.previous !== String(chatId)) {
+        await bot
+          .send(order.previous, `ℹ️ Updates for order ${number} now go to another Telegram account. If that wasn't you, open your order on the Sport Heaven website and tap "Get updates on Telegram" again.\nSport Heaven`)
+          .catch(() => {});
+      }
       await bot.send(
         String(chatId),
         `✅ You will get updates for order ${number} here.\nRight now it is ${STATUS_WORDS[order.status] ?? order.status.replaceAll('_', ' ')}.\nSport Heaven`,

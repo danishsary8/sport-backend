@@ -126,11 +126,19 @@ export async function importProductsCsv(db: Db, text: string, apply: boolean): P
   const at = (r: string[], c: (typeof CSV_COLUMNS)[number]) => (r[CSV_COLUMNS.indexOf(c)] ?? '').trim();
   const result: ImportResult = { applied: false, changes: [], errors: [] };
   const updates: { id: string; priceCents: number; compareAtCents: number | null; status: 'active' | 'inactive' }[] = [];
+  const seenOn = new Map<string, number>();
 
   for (const [index, r] of rows.slice(1).entries()) {
     const line = index + 2;
     const sku = at(r, 'sku');
     const fail = (message: string) => result.errors.push({ line, sku, message });
+    // Two rows for one SKU would apply whichever came last; make the file say which price it means.
+    const first = sku ? seenOn.get(sku) : undefined;
+    if (first !== undefined) {
+      fail(`This SKU is already on line ${first}; keep one row per SKU`);
+      continue;
+    }
+    if (sku) seenOn.set(sku, line);
     const [current] = sku ? await db.select().from(variants).where(eq(variants.sku, sku)) : [];
     if (!current) {
       fail('Unknown SKU (this import only changes existing sizes)');

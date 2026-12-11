@@ -118,6 +118,13 @@ describe('CSV import', () => {
     expect((await q('select price_cents from variants where sku = $1', [sku])).rows[0].price_cents).toBe(5000);
   });
 
+  it('refuses a file that lists the same size twice, instead of keeping one price silently', async () => {
+    const res = await importCsv(`${HEADER}\n${row('44.90')}\n${row('39.90')}\n`, true).expect(200);
+    expect(res.body.applied).toBe(false);
+    expect(res.body.errors).toEqual([{ line: 3, sku, message: 'This SKU is already on line 2; keep one row per SKU' }]);
+    expect((await q('select price_cents from variants where sku = $1', [sku])).rows[0].price_cents).toBe(5000);
+  });
+
   it('moves a price that does not end in .90 down to the .90 below it, and says so in the preview', async () => {
     const res = await importCsv(`${HEADER}\n${row('45.00')}\n`).expect(200);
     expect(res.body.changes).toContainEqual({ sku, field: 'price_usd', from: '50.00', to: '44.90' });

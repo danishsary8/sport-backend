@@ -346,20 +346,23 @@ export async function decideRma(
       if (rma.resolution === 'size_exchange') {
         if (exchangeAllocs.length) await commitAllocations(tx, exchangeAllocs, rma.number, 'exchange_commit');
       } else {
-        if (order.userId && rma.refundCents > 0) {
+        // Paid with store credit vs money: points and spend were only earned on the money part.
+        const creditPaid = await creditShareOf(tx, order, rma);
+        const moneyPaid = rma.refundCents - creditPaid;
+        if (order.userId && moneyPaid > 0) {
           const [earned] = await tx
             .select({ id: loyaltyLedger.id })
             .from(loyaltyLedger)
             .where(and(eq(loyaltyLedger.orderId, order.id), eq(loyaltyLedger.reason, 'order_paid')));
           if (earned) {
             const rules = (await loadRules(tx)).loyalty;
-            await reverseLoyalty(tx, order.userId, Math.floor((rma.refundCents * rules.pointsPerUsd) / 100), rma.refundCents, 'rma_reversal', order.id, rules, `Return ${rma.number}`);
+            await reverseLoyalty(tx, order.userId, Math.floor((moneyPaid * rules.pointsPerUsd) / 100), moneyPaid, 'rma_reversal', order.id, rules, `Return ${rma.number}`);
           }
         }
         const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
         // A refund gives back what was paid the way it was paid: the store-credit share as credit, the
         // rest as money. Otherwise buying with credit and returning for a refund would turn credit into cash.
-        const creditBack = rma.resolution === 'refund' ? await creditShareOf(tx, order, rma) : rma.refundCents;
+        const creditBack = rma.resolution === 'refund' ? creditPaid : rma.refundCents;
         const moneyBack = rma.refundCents - creditBack;
         if (moneyBack > 0) {
           await tx.update(orders).set({ needsRefund: true, updatedAt: sql`now()` }).where(eq(orders.id, order.id));

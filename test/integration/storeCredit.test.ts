@@ -35,8 +35,10 @@ beforeAll(async () => {
 afterAll(closeTestDb);
 beforeEach(async () => {
   await q('delete from carts');
-  await q('delete from orders');
   await q('delete from store_credit_ledger');
+  await q('delete from rma_items');
+  await q('delete from rma_requests');
+  await q('delete from orders');
   await setProductStock(database, JERSEY, 10);
   ctx = memberApp(database);
   member = ctx.fake.token({ uid: 'credit-member', phone: '+85512009999' });
@@ -126,5 +128,23 @@ describe('store credit', () => {
     expect(back + owed).toBe(line);
     expect(back).toBe(Math.round((line * credit) / (credit + cash)));
     expect(owed).toBeLessThanOrEqual(cash);
+  });
+  it('a return of goods paid with credit takes back no points and no spend the order never earned', async () => {
+    await giveCredit(100_000).expect(200);
+    const number = (await place(true)).order.number as string;
+    await q("update orders set status = 'delivered', delivered_at = now() where number = $1", [number]);
+    // Points and spend from earlier, money-paid orders.
+    await q(
+      "insert into loyalty_accounts (user_id, points_balance, lifetime_spend_cents, tier) values ($1, 500, 50000, 'silver') on conflict (user_id) do update set points_balance = 500, lifetime_spend_cents = 50000, tier = 'silver'",
+      [memberId],
+    );
+    const [item] = (await q('select id from order_items where order_id = (select id from orders where number = $1)', [number])).rows;
+    for (const resolution of ['refund', 'store_credit']) {
+      await q("delete from store_credit_ledger where reason = 'rma'; delete from rma_items; delete from rma_requests");
+      const rma = (await request(ctx.app).post('/v1/me/returns').set(bearer(member)).send({ orderNumber: number, resolution, items: [{ orderItemId: item.id, qty: 1, reason: 'Too big' }] }).expect(201)).body.return.number;
+      await request(ctx.app).post(`/v1/admin/returns/${rma}/decision`).set(bearer(admin)).send({ decision: 'approve' }).expect(200);
+      const acct = (await q('select points_balance, lifetime_spend_cents from loyalty_accounts where user_id = $1', [memberId])).rows[0];
+      expect(acct).toEqual({ points_balance: 500, lifetime_spend_cents: 50000 });
+    }
   });
 });

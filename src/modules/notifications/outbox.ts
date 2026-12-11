@@ -45,11 +45,12 @@ export async function enqueueMessage(tx: Exec, channel: 'telegram' | 'email', re
 /** Return requests go to ops; decisions go to the member (account email, else the order's contact email). */
 export async function enqueueRmaNotification(tx: Exec, template: 'rma_requested' | 'rma_decided', rmaId: string): Promise<void> {
   const r = await tx.execute<{
-    number: string; resolution: string; status: string; refund_cents: number; decision_note: string | null; item_count: number;
+    number: string; resolution: string; status: string; refund_cents: number; credit_cents: number; decision_note: string | null; item_count: number;
     order_number: string; status_o: string; total_cents: number; total_khr: number; contact_name: string; contact_phone_e164: string;
     contact_channel: string; fulfillment: string; contact_email: string | null; user_email: string | null;
   }>(sql`
     select r.number, r.resolution, r.status, r.refund_cents, r.decision_note,
+      (select coalesce(sum(delta_cents), 0)::int from store_credit_ledger l where l.rma_id = r.id and l.reason = 'rma') as credit_cents,
       (select coalesce(sum(qty), 0)::int from rma_items i where i.rma_id = r.id) as item_count,
       o.number as order_number, o.status as status_o, o.total_cents, o.total_khr, o.contact_name, o.contact_phone_e164, o.contact_channel,
       o.fulfillment, o.contact_email, u.email as user_email
@@ -59,7 +60,7 @@ export async function enqueueRmaNotification(tx: Exec, template: 'rma_requested'
   const payload: OrderNotice = {
     number: row.order_number, status: row.status_o, totalCents: row.total_cents, totalKhr: row.total_khr, contactName: row.contact_name,
     contactPhone: row.contact_phone_e164, contactChannel: row.contact_channel, fulfillment: row.fulfillment, items: [],
-    rma: { number: row.number, resolution: row.resolution, status: row.status, refundCents: row.refund_cents, decisionNote: row.decision_note, itemCount: row.item_count },
+    rma: { number: row.number, resolution: row.resolution, status: row.status, refundCents: row.refund_cents, creditCents: row.credit_cents, decisionNote: row.decision_note, itemCount: row.item_count },
   };
   if (template === 'rma_requested') await enqueueMessage(tx, 'telegram', 'ops', template, payload);
   else {

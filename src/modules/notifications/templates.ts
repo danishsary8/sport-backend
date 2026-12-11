@@ -13,7 +13,7 @@ export interface OrderNotice {
   reason?: string;
   /** For a wrong-amount payment: what the customer actually paid. */
   paidCents?: number;
-  rma?: { number: string; resolution: string; status: string; refundCents: number; decisionNote: string | null; itemCount: number };
+  rma?: { number: string; resolution: string; status: string; refundCents: number; creditCents?: number; decisionNote: string | null; itemCount: number };
   question?: { productName: string; authorName: string; text: string };
   /** Sizes that are running out (low_stock). */
   lowStock?: { name: string; size: string; left: number }[];
@@ -85,7 +85,11 @@ export function render(template: Template, n: OrderNotice, channel: 'telegram' |
             ? 'Your size exchange is approved; we will contact you to hand over the new size.'
             : r.resolution === 'store_credit'
               ? `Your return is approved; ${usd(r.refundCents)} store credit will be issued to you.`
-              : `Your return is approved; ${usd(r.refundCents)} will be refunded to your original payment method.`
+              : r.creditCents
+                ? r.creditCents >= r.refundCents
+                  ? `Your return is approved; ${usd(r.refundCents)} is back on your store credit, as you paid with store credit.`
+                  : `Your return is approved; ${usd(r.refundCents - r.creditCents)} will be refunded to your original payment method and ${usd(r.creditCents)} is back on your store credit (the part you paid with store credit).`
+                : `Your return is approved; ${usd(r.refundCents)} will be refunded to your original payment method.`
           : `Your return request was not accepted${r.decisionNote ? `: ${r.decisionNote}` : '.'}`;
       lines = [`Hi ${n.contactName},`, what, `Return ${r.number} · order ${n.number}`];
       break;

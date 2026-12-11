@@ -39,6 +39,10 @@ describe('admin sales reports', () => {
     expect((await get(`/reports/sales?from=${today()}&to=${today()}`, staff)).status).toBe(403);
     expect((await get('/reports/sales?from=2026-02-01&to=2026-01-01')).status).toBe(400);
     expect((await get('/reports/sales?from=2024-01-01&to=2026-01-01')).status).toBe(400);
+    // Dates that look right but do not exist are a clear 400, not a server error.
+    for (const bad of ['from=2026-02-31&to=2026-03-01', 'from=2026-01-01&to=2026-13-01', 'from=2026-00-10&to=2026-01-01'])
+      expect((await get(`/reports/sales?${bad}`)).status, bad).toBe(400);
+    expect((await get('/reports/sales.csv?from=2026-02-30&to=2026-03-01')).status).toBe(400);
   });
 
   it('counts a paid order in totals, days, stores, payment methods and products', async () => {

@@ -1,5 +1,6 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
+import { calendarDay } from '../../lib/dates.js';
 import type { AppContext } from '../../context.js';
 import { ORDER_STATUSES, type OrderStatus } from '../../db/schema/index.js';
 import { requireRole } from '../../middleware/auth.js';
@@ -20,7 +21,7 @@ import {
 } from './admin.js';
 import { transitionOrder } from './transition.js';
 
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
+const isoDate = calendarDay;
 const note = z.string().trim().min(1).max(500);
 
 export function adminOrdersRouter(ctx: AppContext): Router {

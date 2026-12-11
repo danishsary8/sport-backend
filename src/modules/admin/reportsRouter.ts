@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
+import { calendarDay } from '../../lib/dates.js';
 import type { AppContext } from '../../context.js';
 import { AppError } from '../../lib/errors.js';
 import { requireRole } from '../../middleware/auth.js';
@@ -13,7 +14,7 @@ import { cell } from './productsCsv.js';
  * "Sold" = paid and not cancelled or expired, counted on the day it was paid.
  */
 
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
+const day = calendarDay;
 const rangeQuery = z
   .object({ from: day, to: day, branch: z.string().trim().max(40).optional() })
   .refine((q) => q.from <= q.to, { message: 'The start must be on or before the end', path: ['from'] })

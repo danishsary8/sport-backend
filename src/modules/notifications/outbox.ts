@@ -26,6 +26,10 @@ export async function enqueueOrderNotifications(tx: Exec, event: Template, order
       const s = i.snapshot as Partial<ProductSnapshot>;
       return { name: s.name?.en ?? 'Item', size: s.size ?? '', qty: i.qty };
     }),
+    // A cancelled order tells the customer what comes back: the money (it was paid) and the credit they used.
+    ...(order.status === 'cancelled'
+      ? { cancelled: { refundCents: order.needsRefund && order.paymentStatus === 'paid' ? order.totalCents : 0, creditBackCents: order.userId ? order.creditCents : 0 } }
+      : {}),
     ...extra,
   };
   const rows: { channel: 'telegram' | 'email'; recipient: string }[] = [];

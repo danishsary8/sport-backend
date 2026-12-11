@@ -44,8 +44,12 @@ export function adminReportsRouter(ctx: AppContext): Router {
     const itemBranch = branch
       ? sql`and (exists (select 1 from order_item_allocations a where a.order_item_id = oi.id and a.branch_id = ${branch}) or o.pickup_branch_id = ${branch})`
       : sql``;
+    // A return counts for a store the same way its order does: the store supplied it or it was picked up there.
+    const refundBranch = branch
+      ? sql`and exists (select 1 from orders o where o.id = r.order_id ${orderBranch})`
+      : sql``;
     const sold = sql`o.payment_status = 'paid' and o.status not in ('cancelled', 'expired') and o.paid_at >= ${start} and o.paid_at < ${end}`;
-    return { sold: sql`${sold} ${orderBranch}`, soldItems: sql`${sold} ${itemBranch}`, from, to };
+    return { sold: sql`${sold} ${orderBranch}`, soldItems: sql`${sold} ${itemBranch}`, refundBranch, from, to };
   };
 
   router.get('/admin/reports/sales', ...admin, validate({ query: rangeQuery }), async (req, res) => {
@@ -62,7 +66,8 @@ export function adminReportsRouter(ctx: AppContext): Router {
         select count(*)::int as n, coalesce(sum(r.refund_cents), 0)::int as cents from rma_requests r
         where r.status = 'approved' and r.refund_cents > 0
           and coalesce(r.decided_at, r.created_at) >= (${f.from}::date::timestamp at time zone 'Asia/Phnom_Penh')
-          and coalesce(r.decided_at, r.created_at) < ((${f.to}::date + 1)::timestamp at time zone 'Asia/Phnom_Penh')`),
+          and coalesce(r.decided_at, r.created_at) < ((${f.to}::date + 1)::timestamp at time zone 'Asia/Phnom_Penh')
+          ${f.refundBranch}`),
       db.execute<{ date: string; orders: number; revenue: number }>(sql`
         select to_char(d, 'YYYY-MM-DD') as date, count(o.id)::int as orders, coalesce(sum(o.total_cents), 0)::int as revenue
         from generate_series(${f.from}::date, ${f.to}::date, interval '1 day') d

@@ -39,4 +39,13 @@ describe('notification templates', () => {
   it('tells the customer the new status in plain words', () => {
     expect(render('status_changed', { ...notice, status: 'out_for_delivery' }, 'email').text).toContain('out for delivery');
   });
+  it('tells the customer which part of an approved refund is money and which is store credit', () => {
+    const rma = { number: 'RMA-2611-AAAA', resolution: 'refund', status: 'approved', refundCents: 5000, decisionNote: null, itemCount: 1 };
+    expect(render('rma_decided', { ...notice, rma }, 'email').text).toContain('$50.00 will be refunded to your original payment method.');
+    const split = render('rma_decided', { ...notice, rma: { ...rma, creditCents: 4000 } }, 'email').text;
+    expect(split).toContain('$10.00 will be refunded to your original payment method and $40.00 is back on your store credit');
+    const allCredit = render('rma_decided', { ...notice, rma: { ...rma, creditCents: 5000 } }, 'email').text;
+    expect(allCredit).toContain('$50.00 is back on your store credit');
+    expect(allCredit).not.toContain('original payment method');
+  });
 });

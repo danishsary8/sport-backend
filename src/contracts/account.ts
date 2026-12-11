@@ -79,6 +79,8 @@ export const rma = z.strictObject({
   resolution: z.enum(['refund', 'size_exchange', 'store_credit']),
   status: z.enum(['requested', 'approved', 'rejected']),
   refundCents: cents,
+  /** The part of refundCents that goes back as store credit (the rest is money); expected until decided. */
+  creditCents: cents,
   note: z.string().nullable(),
   items: z.array(z.strictObject({ orderItemId: z.string(), name: z.string(), size: z.string(), qty: z.number().int(), reason: z.string(), refundCents: cents, exchangeSize: z.string().nullable() })),
   createdAt: z.string(),

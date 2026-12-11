@@ -14504,6 +14504,11 @@
                             "minimum": -9007199254740991,
                             "maximum": 9007199254740991
                           },
+                          "creditCents": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
                           "note": {
                             "type": [
                               "string",
@@ -14578,6 +14583,7 @@
                           "resolution",
                           "status",
                           "refundCents",
+                          "creditCents",
                           "note",
                           "items",
                           "createdAt",
@@ -14755,6 +14761,11 @@
                           "minimum": -9007199254740991,
                           "maximum": 9007199254740991
                         },
+                        "creditCents": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
                         "note": {
                           "type": [
                             "string",
@@ -14829,6 +14840,7 @@
                         "resolution",
                         "status",
                         "refundCents",
+                        "creditCents",
                         "note",
                         "items",
                         "createdAt",

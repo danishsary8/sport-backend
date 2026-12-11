@@ -100,4 +100,31 @@ describe('store credit', () => {
     expect((await q('select status from orders where id = $1', [orderId])).rows[0].status).toBe('expired');
     expect(await balance()).toBe(800);
   });
+  it('a refund for goods paid with credit goes back as credit, not as money', async () => {
+    // $10 of credit on a jersey that costs more: part credit, part card.
+    await giveCredit(1000).expect(200);
+    const body = await place(true, 2);
+    const number = body.order.number as string;
+    const { total_cents: cash, credit_cents: credit } = (await q('select total_cents, credit_cents from orders where number = $1', [number])).rows[0];
+    await q("update orders set status = 'delivered', payment_status = 'paid', paid_at = now(), delivered_at = now() where number = $1", [number]);
+    const [item] = (await q('select id, line_total_cents from order_items where order_id = (select id from orders where number = $1)', [number])).rows;
+    const ask = (qty: number) =>
+      request(ctx.app).post('/v1/me/returns').set(bearer(member)).send({ orderNumber: number, resolution: 'refund', items: [{ orderItemId: item.id, qty, reason: 'Too big' }] }).expect(201);
+    const approve = async (qty: number) => {
+      const rma = (await ask(qty)).body.return.number;
+      await request(ctx.app).post(`/v1/admin/returns/${rma}/decision`).set(bearer(admin)).send({ decision: 'approve' }).expect(200);
+    };
+
+    // Two separate returns of one unit each: together they give back the whole line.
+    await approve(1);
+    await approve(1);
+    const back = await balance();
+    const flags = (await q("select note from order_events where kind = 'flag' and order_id = (select id from orders where number = $1) order by created_at", [number])).rows.map((r) => r.note as string);
+    const owed = flags.reduce((s, n) => s + Math.round(Number(/\$(\d+\.\d{2})/.exec(n)![1]) * 100), 0);
+    // Shipping is not returned, so the line splits in the order's credit : card ratio.
+    const line = item.line_total_cents as number;
+    expect(back + owed).toBe(line);
+    expect(back).toBe(Math.round((line * credit) / (credit + cash)));
+    expect(owed).toBeLessThanOrEqual(cash);
+  });
 });

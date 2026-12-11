@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/exec.js';
@@ -14,6 +14,7 @@ import {
   RMA_RESOLUTIONS,
   variants,
   type OrderItemRow,
+  type OrderRow,
   type ProductSnapshot,
   type RmaRequestRow,
   type UserRow,
@@ -274,6 +275,22 @@ export async function adminRma(db: Db, branchId: string | null, number: string, 
 }
 
 /**
+ * The part of a return's refund that was paid with store credit, in the order's credit : money ratio.
+ * Worked out over all of the order's approved returns together, so their parts add up exactly.
+ */
+async function creditShareOf(tx: Tx, order: OrderRow, rma: { id: string; refundCents: number }): Promise<number> {
+  if (order.creditCents <= 0) return 0;
+  const [prior] = await tx
+    .select({ cents: sql<number>`coalesce(sum(${rmaRequests.refundCents}), 0)::int` })
+    .from(rmaRequests)
+    .where(and(eq(rmaRequests.orderId, order.id), eq(rmaRequests.status, 'approved'), ne(rmaRequests.resolution, 'size_exchange'), ne(rmaRequests.id, rma.id)));
+  const paid = order.creditCents + order.totalCents;
+  const share = (cents: number) => Math.round((cents * order.creditCents) / paid);
+  const before = prior?.cents ?? 0;
+  return Math.min(rma.refundCents, share(before + rma.refundCents) - share(before));
+}
+
+/**
  * Staff decision. Approve: returned units go back on the shelf; refunds/store credit take back the points
  * they earned and flag the money owed; exchanges hand over the held size. Reject: the held size is released.
  */
@@ -339,18 +356,23 @@ export async function decideRma(
             await reverseLoyalty(tx, order.userId, Math.floor((rma.refundCents * rules.pointsPerUsd) / 100), rma.refundCents, 'rma_reversal', order.id, rules, `Return ${rma.number}`);
           }
         }
-        const money = `$${(rma.refundCents / 100).toFixed(2)}`;
-        if (rma.resolution === 'refund') {
+        const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+        // A refund gives back what was paid the way it was paid: the store-credit share as credit, the
+        // rest as money. Otherwise buying with credit and returning for a refund would turn credit into cash.
+        const creditBack = rma.resolution === 'refund' ? await creditShareOf(tx, order, rma) : rma.refundCents;
+        const moneyBack = rma.refundCents - creditBack;
+        if (moneyBack > 0) {
           await tx.update(orders).set({ needsRefund: true, updatedAt: sql`now()` }).where(eq(orders.id, order.id));
-          await recordEvent(tx, { orderId: order.id, kind: 'flag', actor: actor.id, note: `Needs refund: return ${rma.number} approved (${money})` });
-          await enqueueOrderNotifications(tx, 'needs_refund', order.id, { reason: `return ${rma.number} approved: refund ${money}` });
-        } else {
+          await recordEvent(tx, { orderId: order.id, kind: 'flag', actor: actor.id, note: `Needs refund: return ${rma.number} approved (${usd(moneyBack)})` });
+          await enqueueOrderNotifications(tx, 'needs_refund', order.id, { reason: `return ${rma.number} approved: refund ${usd(moneyBack)}` });
+        }
+        if (creditBack > 0) {
           // Store credit goes straight onto the customer's balance (once per return).
           await tx
             .insert(storeCreditLedger)
-            .values({ userId: rma.userId, deltaCents: rma.refundCents, reason: 'rma', rmaId: rma.id, orderId: null, note: `Return ${rma.number}`, actorUserId: actor.id })
+            .values({ userId: rma.userId, deltaCents: creditBack, reason: 'rma', rmaId: rma.id, orderId: null, note: `Return ${rma.number}`, actorUserId: actor.id })
             .onConflictDoNothing();
-          await recordEvent(tx, { orderId: order.id, kind: 'note', actor: actor.id, note: `Store credit added: ${money} (return ${rma.number})` });
+          await recordEvent(tx, { orderId: order.id, kind: 'note', actor: actor.id, note: `Store credit added: ${usd(creditBack)} (return ${rma.number})` });
         }
       }
     }

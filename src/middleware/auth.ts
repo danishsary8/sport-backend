@@ -1,8 +1,9 @@
-import type { RequestHandler } from 'express';
+import type { Request, RequestHandler } from 'express';
 import type { Db } from '../db/client.js';
 import type { UserRole } from '../db/schema/index.js';
 import { AppError } from '../lib/errors.js';
 import { IdentityUnavailableError, InvalidTokenError, type IdentityProvider } from '../lib/identity.js';
+import { HUMAN_PASS_HEADER, type HumanPasses } from '../modules/auth/humanPass.js';
 import { upsertFromClaims, type BootstrapAdmins } from '../modules/users/repo.js';
 
 function bearerToken(header: string | undefined): string | null {
@@ -52,11 +53,19 @@ export function optionalAuth(identity: IdentityProvider): RequestHandler {
   };
 }
 
+/**
+ * With Turnstile on, a new account needs a human pass (from POST /v1/auth/human) in the X-Human-Pass
+ * header. Without it a bot could skip the check and sign up by calling Firebase directly.
+ */
+function createGuard(passes: HumanPasses | null, req: Request): { canCreate?: () => boolean } {
+  return passes ? { canCreate: () => passes.redeem(req.get(HUMAN_PASS_HEADER)) } : {};
+}
+
 /** Loads (creating on first use) the Postgres user for req.auth; rejects deleted accounts. */
-export function requireUser(db: Db, bootstrap: BootstrapAdmins, identity: IdentityProvider): RequestHandler {
+export function requireUser(db: Db, bootstrap: BootstrapAdmins, identity: IdentityProvider, passes: HumanPasses | null = null): RequestHandler {
   return async (req, _res, next) => {
     if (!req.auth) throw new AppError('unauthenticated', 401, 'Sign in required');
-    const { user, created } = await upsertFromClaims(db, req.auth, bootstrap);
+    const { user, created } = await upsertFromClaims(db, req.auth, bootstrap, createGuard(passes, req));
     if (user.deletedAt) {
       // The Firebase user should be gone; if deletion failed earlier, retry so the person
       // can sign up again with the same phone. Best effort, never blocks the response.
@@ -70,13 +79,13 @@ export function requireUser(db: Db, bootstrap: BootstrapAdmins, identity: Identi
 }
 
 /** For routes open to guests: when a valid token was sent, load the member like requireUser. */
-export function optionalUser(db: Db, bootstrap: BootstrapAdmins): RequestHandler {
+export function optionalUser(db: Db, bootstrap: BootstrapAdmins, passes: HumanPasses | null = null): RequestHandler {
   return async (req, _res, next) => {
     if (!req.auth) {
       next();
       return;
     }
-    const { user } = await upsertFromClaims(db, req.auth, bootstrap);
+    const { user } = await upsertFromClaims(db, req.auth, bootstrap, createGuard(passes, req));
     if (user.deletedAt) throw new AppError('account_deleted', 403, 'This account has been deleted');
     req.user = user;
     next();

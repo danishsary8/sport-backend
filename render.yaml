@@ -22,6 +22,8 @@ services:
         sync: false
       - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false
+      - key: TURNSTILE_SECRET_KEY
+        sync: false
       - key: BOOTSTRAP_ADMIN_PHONES
         sync: false
       # Until Bakong (or ABA PayWay) is set up: customers order online and pay at a store.

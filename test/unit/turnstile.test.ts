@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AppContext } from '../../src/context.js';
 import { errorHandler } from '../../src/lib/errors.js';
 import { createLogger } from '../../src/lib/logger.js';
+import { HumanPasses } from '../../src/modules/auth/humanPass.js';
 import { authRouter } from '../../src/modules/auth/router.js';
 import { SITEVERIFY_URL, verifyTurnstile } from '../../src/modules/auth/turnstile.js';
 
@@ -40,6 +41,7 @@ function app(secret: string | undefined, fetchImpl?: typeof fetch) {
     member: [],
     routeLimit: () => (_req: unknown, _res: unknown, next: () => void) => next(),
     turnstileFetch: fetchImpl,
+    humanPasses: secret ? new HumanPasses('pass-secret') : null,
   } as unknown as AppContext;
   const a = express();
   a.use(express.json());
@@ -55,7 +57,8 @@ describe('POST /v1/auth/human', () => {
   });
 
   it('passes a good token and refuses a bad one with a stable code', async () => {
-    await request(app('s', reply({ success: true }))).post('/v1/auth/human').send({ token: 'good' }).expect(200, { ok: true });
+    const good = await request(app('s', reply({ success: true }))).post('/v1/auth/human').send({ token: 'good' }).expect(200);
+    expect(good.body).toEqual({ ok: true, pass: expect.any(String) });
     const res = await request(app('s', reply({ success: false, 'error-codes': ['invalid-input-response'] }))).post('/v1/auth/human').send({ token: 'bad' }).expect(403);
     expect(res.body.error.code).toBe('human_check_failed');
   });

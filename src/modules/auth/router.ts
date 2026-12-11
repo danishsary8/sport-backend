@@ -27,14 +27,15 @@ export function authRouter(ctx: AppContext): Router {
     res.json({ user: toUserView(req.user!), created: req.userCreated === true, ...(cartMerged ? { cartMerged } : {}) });
   });
 
-  // Cloudflare Turnstile: the sign-in forms send their token here before contacting Firebase.
-  // Without TURNSTILE_SECRET_KEY (local development) every token passes.
+  // Cloudflare Turnstile: the sign-in page sends its token here as soon as the check is solved.
+  // A pass comes back; the request that creates the account must carry it (X-Human-Pass).
+  // Without TURNSTILE_SECRET_KEY (local development) every token passes and no pass is needed.
   router.post('/auth/human', ctx.routeLimit('human', 30), validate({ body: humanBody }), async (req, res) => {
     const secret = ctx.config.turnstileSecretKey;
-    if (!secret) return void res.json({ ok: true, skipped: true });
+    if (!secret || !ctx.humanPasses) return void res.json({ ok: true, skipped: true });
     const result = await verifyTurnstile({ secret, token: (req.body as z.infer<typeof humanBody>).token, ip: req.ip, fetchImpl: ctx.turnstileFetch });
     if (!result.ok) throw new AppError('human_check_failed', 403, "The security check didn't pass. Try it again.", { codes: result.codes });
-    res.json({ ok: true });
+    res.json({ ok: true, pass: ctx.humanPasses.issue() });
   });
 
   return router;

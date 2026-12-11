@@ -23,6 +23,13 @@ describe('notification templates', () => {
     expect(m.html).toContain('&lt;script&gt;');
   });
 
+  it('tells a pickup customer the order will be ready to collect, not that it is on its way', () => {
+    expect(render('payment_received', notice, 'email').text).toContain('when it is on its way');
+    const pickup = render('payment_received', { ...notice, fulfillment: 'pickup' }, 'email').text;
+    expect(pickup).not.toContain('on its way');
+    expect(pickup).toContain('ready to collect');
+  });
+
   it('marks refund alerts as urgent for ops', () => {
     const m = render('needs_refund', { ...notice, reason: 'paid after expiry; stock gone' }, 'telegram');
     expect(m.text.startsWith('🔴 URGENT')).toBe(true);

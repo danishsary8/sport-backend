@@ -65,7 +65,7 @@ export function render(template: Template, n: OrderNotice, channel: 'telegram' |
       subject = customer ? `Payment received for order ${n.number}` : `Paid: ${n.number}`;
       lines =
         customer
-          ? [`Hi ${n.contactName},`, `We received your payment of ${usd(n.totalCents)} for order ${n.number}.`, ...itemLines(n), 'We will contact you when it is on its way.']
+          ? [`Hi ${n.contactName},`, `We received your payment of ${usd(n.totalCents)} for order ${n.number}.`, ...itemLines(n), n.fulfillment === 'pickup' ? 'We will let you know when it is ready to collect from the store.' : 'We will contact you when it is on its way.']
           : [`✅ Paid ${n.number}: ${usd(n.totalCents)} · ${n.fulfillment}`, `Contact: ${n.contactName} ${n.contactPhone} via ${n.contactChannel}`, ...itemLines(n)];
       break;
     case 'status_changed':

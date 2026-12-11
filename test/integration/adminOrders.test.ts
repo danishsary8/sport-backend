@@ -189,7 +189,7 @@ describe('refunds, notes and cash at the counter', () => {
     await payOrder(ctx.app, body.payment!.tranId);
     await q("update orders set contact_email = 'buyer@example.com' where number = $1", [body.order.number]);
     await act(admin, body.order.number, 'cancel', { reason: 'Out of stock' }).expect(200);
-    const { rows } = await q("select payload from notification_outbox where template = 'status_changed' and recipient = 'buyer@example.com' and payload->>'status' = 'cancelled'");
+    const { rows } = await q("select payload from notification_outbox where template = 'status_changed' and recipient = 'buyer@example.com' and payload->>'status' = 'cancelled' and payload->>'number' = $1", [body.order.number]);
     expect(rows).toHaveLength(1);
     expect(rows[0].payload.cancelled).toEqual({ refundCents: body.order.pricing.totalCents, creditBackCents: 0 });
   });

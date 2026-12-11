@@ -63,6 +63,14 @@ describe('stock screen list', () => {
     expect(one.body.total).toBeGreaterThan(1);
   });
 
+  it('still reports the total on a page past the end, so the screen can step back', async () => {
+    // e.g. the last page of "To count" empties once those sizes are counted.
+    const all = await list(admin, { branchId: 'sonthormuk' }).expect(200);
+    const past = await list(admin, { branchId: 'sonthormuk', page: '999' }).expect(200);
+    expect(past.body.products).toEqual([]);
+    expect(past.body.total).toBe(all.body.total);
+  });
+
   it('keeps branch staff to their own branch', async () => {
     await list(staff, { branchId: 'sensok' }).expect(403);
     const own = await list(staff, {}).expect(200);

@@ -79,6 +79,8 @@ describe('admin sales reports', () => {
     const o = await get(`/reports/sales.csv?from=${today()}&to=${today()}`).expect(200);
     expect(o.headers['content-type']).toMatch(/text\/csv/);
     expect(o.text).toContain('Order,Paid (Phnom Penh)');
+    // Merchandise - discount + delivery - store credit = total, so each row adds up.
+    expect(o.text).toContain('Delivery (USD),Store credit (USD),Total (USD)');
     expect(o.text).toContain(orderNumber);
     const p = await get(`/reports/sales.csv?type=products&from=${today()}&to=${today()}`).expect(200);
     expect(p.text).toContain(JERSEY);

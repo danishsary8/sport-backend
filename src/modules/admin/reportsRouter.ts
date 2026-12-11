@@ -135,16 +135,16 @@ export function adminReportsRouter(ctx: AppContext): Router {
       lines = [['Product', 'Web address', 'Brand', 'Category', 'Size', 'SKU', 'Units', 'Revenue (USD)']];
       for (const r of rows.rows) lines.push([r.name, r.slug, r.brand ?? '', r.category ?? '', r.size, r.sku, String(r.units), dollars(r.revenue)]);
     } else {
-      const rows = await db.execute<{ number: string; paid: string; status: string; fulfillment: string; branch: string | null; method: string; units: number; merchandise: number; discount: number; shipping: number; total: number; promo: string | null; name: string; phone: string }>(sql`
+      const rows = await db.execute<{ number: string; paid: string; status: string; fulfillment: string; branch: string | null; method: string; units: number; merchandise: number; discount: number; shipping: number; credit: number; total: number; promo: string | null; name: string; phone: string }>(sql`
         select o.number, to_char(o.paid_at at time zone 'Asia/Phnom_Penh', 'YYYY-MM-DD HH24:MI') as paid, o.status, o.fulfillment,
           o.pickup_branch_id as branch, o.payment_method as method,
           (select coalesce(sum(qty), 0)::int from order_items i where i.order_id = o.id) as units,
-          o.merchandise_cents as merchandise, o.discount_cents as discount, o.shipping_cents as shipping, o.total_cents as total,
+          o.merchandise_cents as merchandise, o.discount_cents as discount, o.shipping_cents as shipping, o.credit_cents as credit, o.total_cents as total,
           o.promo_code as promo, o.contact_name as name, o.contact_phone_e164 as phone
         from orders o where ${f.sold} order by o.paid_at`);
-      lines = [['Order', 'Paid (Phnom Penh)', 'Status', 'Fulfilment', 'Pickup store', 'Payment', 'Units', 'Merchandise (USD)', 'Discount (USD)', 'Delivery (USD)', 'Total (USD)', 'Promo code', 'Customer', 'Phone']];
+      lines = [['Order', 'Paid (Phnom Penh)', 'Status', 'Fulfilment', 'Pickup store', 'Payment', 'Units', 'Merchandise (USD)', 'Discount (USD)', 'Delivery (USD)', 'Store credit (USD)', 'Total (USD)', 'Promo code', 'Customer', 'Phone']];
       for (const r of rows.rows) {
-        lines.push([r.number, r.paid, r.status, r.fulfillment, r.branch ?? '', r.method, String(r.units), dollars(r.merchandise), dollars(r.discount), dollars(r.shipping), dollars(r.total), r.promo ?? '', r.name, r.phone]);
+        lines.push([r.number, r.paid, r.status, r.fulfillment, r.branch ?? '', r.method, String(r.units), dollars(r.merchandise), dollars(r.discount), dollars(r.shipping), dollars(r.credit), dollars(r.total), r.promo ?? '', r.name, r.phone]);
       }
     }
     if (lines.length > 50_001) throw new AppError('too_large', 413, 'Pick a shorter date range');

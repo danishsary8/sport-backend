@@ -17,6 +17,8 @@ export interface OrderNotice {
   question?: { productName: string; authorName: string; text: string };
   /** Sizes that are running out (low_stock). */
   lowStock?: { name: string; size: string; left: number }[];
+  /** Sizes that also ran low but did not fit in the message. */
+  lowStockMore?: number;
   /** A size a customer asked to hear about is back (back_in_stock). */
   backInStock?: { name: string; size: string; url: string };
 }
@@ -98,8 +100,14 @@ export function render(template: Template, n: OrderNotice, channel: 'telegram' |
     }
     case 'low_stock': {
       const list = n.lowStock ?? [];
-      subject = `Low stock: ${list.length} size(s)`;
-      lines = [`📦 Running low (${list.length}):`, ...list.map((i) => `• ${i.name} (${i.size}): ${i.left} left`), 'Restock in Admin → Stock.'];
+      const more = n.lowStockMore ?? 0;
+      subject = `Low stock: ${list.length + more} size(s)`;
+      lines = [
+        `📦 Running low (${list.length + more}):`,
+        ...list.map((i) => `• ${i.name} (${i.size}): ${i.left} left`),
+        ...(more > 0 ? [`…and ${more} more: see Admin → Reorder.`] : []),
+        'Restock in Admin → Stock.',
+      ];
       break;
     }
     case 'back_in_stock': {

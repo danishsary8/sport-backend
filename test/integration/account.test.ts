@@ -53,6 +53,14 @@ describe('PATCH /v1/me', () => {
     expect(res.body.error.details[0].path).toBe('homeBranchId');
   });
 
+  it('clears a saved size or home store with null', async () => {
+    await request(ctx.app).patch('/v1/me').set(bearer(token)).send({ preferredJerseySize: 'L', preferredBootSize: 'EU 42', homeBranchId: 'sensok' }).expect(200);
+    const res = await request(ctx.app).patch('/v1/me').set(bearer(token)).send({ preferredJerseySize: null, preferredBootSize: null, homeBranchId: null }).expect(200);
+    expect(res.body.user).toMatchObject({ preferredJerseySize: null, preferredBootSize: null, homeBranchId: null });
+    // The name is required, so it cannot be cleared.
+    await request(ctx.app).patch('/v1/me').set(bearer(token)).send({ fullName: null }).expect(400);
+  });
+
   it('rejects an unknown jersey size', async () => {
     const res = await request(ctx.app).patch('/v1/me').set(bearer(token)).send({ preferredJerseySize: 'XXXXL' });
     expect(res.status).toBe(400);

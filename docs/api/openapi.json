@@ -4209,26 +4209,47 @@
                     "maxLength": 120
                   },
                   "preferredBootSize": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 10
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 10
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "preferredJerseySize": {
-                    "type": "string",
-                    "enum": [
-                      "XS",
-                      "S",
-                      "M",
-                      "L",
-                      "XL",
-                      "XXL",
-                      "3XL"
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "XS",
+                          "S",
+                          "M",
+                          "L",
+                          "XL",
+                          "XXL",
+                          "3XL"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
                     ]
                   },
                   "homeBranchId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 40
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 40
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               }

@@ -11,9 +11,10 @@ export const JERSEY_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL'] as const;
 export const profilePatchSchema = z
   .object({
     fullName: z.string().trim().min(1).max(120),
-    preferredBootSize: z.string().trim().min(1).max(10),
-    preferredJerseySize: z.enum(JERSEY_SIZES),
-    homeBranchId: z.string().trim().min(1).max(40),
+    // null clears a saved choice ("Not set" in the profile form).
+    preferredBootSize: z.string().trim().min(1).max(10).nullable(),
+    preferredJerseySize: z.enum(JERSEY_SIZES).nullable(),
+    homeBranchId: z.string().trim().min(1).max(40).nullable(),
   })
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to update' });
@@ -21,7 +22,7 @@ export const profilePatchSchema = z
 export type ProfilePatch = z.infer<typeof profilePatchSchema>;
 
 export async function updateProfile(db: Db, user: UserRow, patch: ProfilePatch): Promise<UserRow> {
-  if (patch.homeBranchId !== undefined) {
+  if (patch.homeBranchId !== undefined && patch.homeBranchId !== null) {
     const [branch] = await db.select({ id: branches.id }).from(branches).where(eq(branches.id, patch.homeBranchId));
     if (!branch) {
       throw new AppError('validation_failed', 400, 'Validation failed', [

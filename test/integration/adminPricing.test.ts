@@ -73,6 +73,17 @@ describe('admin pricing', () => {
     expect((await api('put', `/shipping-rates/${courier.id}`, admin, { feeCents: -1, freeOverCents: null })).status).toBe(400);
   });
 
+  it('keeps the Khmer delivery time when only the fee changes', async () => {
+    const courier = (await api('get', '/shipping-rates', admin)).body.rates.find((r: { methodId: string }) => r.methodId === 'province_courier');
+    await q(`update shipping_rates set eta_i18n = '{"en":"1–3 days","km":"១–៣ ថ្ងៃ"}' where id = $1`, [courier.id]);
+    // The admin form always sends the (unchanged) English time with the fee.
+    const res = await api('put', `/shipping-rates/${courier.id}`, admin, { feeCents: 400, freeOverCents: null, etaEn: '1–3 days' }).expect(200);
+    expect(res.body.rate.etaI18n).toEqual({ en: '1–3 days', km: '១–៣ ថ្ងៃ' });
+    // A new English time drops the old Khmer one, which would no longer match it.
+    const changed = await api('put', `/shipping-rates/${courier.id}`, admin, { feeCents: 400, freeOverCents: null, etaEn: 'Same day' }).expect(200);
+    expect(changed.body.rate.etaI18n).toEqual({ en: 'Same day' });
+  });
+
   it('validates and applies pricing settings', async () => {
     expect((await api('put', '/settings/pricing/khr_rate', admin, { rate: -1 })).status).toBe(400);
     expect((await api('put', '/settings/pricing/unknown_key', admin, { rate: 1 })).status).toBe(404);

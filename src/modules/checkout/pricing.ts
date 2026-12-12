@@ -7,7 +7,7 @@ import { availabilityOf, publicMaxQty } from '../catalog/availability.js';
 import { pick, type Lang } from '../catalog/i18n.js';
 import { safetyBuffer } from '../catalog/listing.js';
 import { assetUrl } from '../catalog/view.js';
-import { deliveryRate, findPromotion, loadRules, tierFor, type DeliveryChoice } from '../pricing/context.js';
+import { deliveryOption, findPromotion, loadRules, tierFor, type DeliveryChoice } from '../pricing/context.js';
 import { priceCart } from '../pricing/engine.js';
 import type { CustomPrint } from '../pricing/print.js';
 import type { Breakdown, DeliveryInput, PriceLineInput, PricingInput } from '../pricing/types.js';
@@ -32,6 +32,7 @@ export interface PricedCheckout {
   /** The promotion that actually applied, if any. */
   promotionId: string | null;
   /** Same bag, different delivery choice (no database calls). */
+  delivery: Awaited<ReturnType<typeof deliveryOption>>;
   reprice(delivery: DeliveryInput): Breakdown;
 }
 
@@ -44,7 +45,7 @@ export async function pricedCheckout(db: Exec, cart: CartRow | undefined, opts: 
   const buffer = await safetyBuffer(db);
   const rules = await loadRules(db);
   const tier = await tierFor(db, opts.user);
-  const delivery = await deliveryRate(db, opts.delivery);
+  const delivery = await deliveryOption(db, opts.delivery);
   // What delivery costs before a province or method is chosen: the lowest delivery fee (pickup is free).
   const from = await db.execute<{ fee: number | null }>(sql`select min(fee_cents)::int as fee from shipping_rates where method_id <> 'pickup'`);
   const items = cart ? await db.select().from(cartItems).where(eq(cartItems.cartId, cart.id)).orderBy(cartItems.createdAt, cartItems.id) : [];
@@ -125,6 +126,7 @@ export async function pricedCheckout(db: Exec, cart: CartRow | undefined, opts: 
     infos,
     pricing,
     view,
+    delivery,
     reprice: (d) => priceCart({ ...input, delivery: d }),
     promotionId: promoLookup && 'promotionId' in promoLookup && pricing.promo.applied ? promoLookup.promotionId : null,
   };

@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { Exec } from '../../db/exec.js';
-import { branches, geoProvinces, loyaltyAccounts, promotions, settings, shippingMethods, shippingRates } from '../../db/schema/index.js';
+import { type I18n, branches, geoProvinces, loyaltyAccounts, promotions, settings, shippingMethods, shippingRates } from '../../db/schema/index.js';
 import { PRICING_SETTINGS } from './rulesSchema.js';
 import type { DeliveryInput, PricingRules, PromotionInput, TierId } from './types.js';
 
@@ -59,6 +59,12 @@ export interface DeliveryChoice {
 
 /** The fee for a delivery choice, or rate: null when that choice isn't offered for the address. */
 export async function deliveryRate(db: Exec, choice: DeliveryChoice): Promise<DeliveryInput> {
+  const { fulfillment, methodId, rate } = await deliveryOption(db, choice);
+  return { fulfillment, methodId, rate };
+}
+
+/** Fetch the delivery estimate with the rate for checkout, without changing pricing inputs. */
+export async function deliveryOption(db: Exec, choice: DeliveryChoice): Promise<DeliveryInput & { eta?: I18n | null }> {
   if (choice.fulfillment === 'pickup') {
     const [branch] = choice.pickupBranchId
       ? await db
@@ -81,7 +87,7 @@ export async function deliveryRate(db: Exec, choice: DeliveryChoice): Promise<De
   const [known] = await db.select({ code: geoProvinces.code }).from(geoProvinces).where(eq(geoProvinces.code, province));
   if (!known) return none;
   const rates = await db
-    .select({ provinceCode: shippingRates.provinceCode, feeCents: shippingRates.feeCents, freeOverCents: shippingRates.freeOverCents })
+    .select({ eta: shippingRates.etaI18n, feeCents: shippingRates.feeCents, freeOverCents: shippingRates.freeOverCents })
     .from(shippingRates)
     .innerJoin(shippingMethods, eq(shippingMethods.id, shippingRates.methodId))
     .where(
@@ -93,5 +99,5 @@ export async function deliveryRate(db: Exec, choice: DeliveryChoice): Promise<De
     )
     .orderBy(sql`${shippingRates.provinceCode} is null`);
   const rate = rates[0];
-  return rate ? { fulfillment: 'delivery', methodId, rate: { feeCents: rate.feeCents, freeOverCents: rate.freeOverCents } } : none;
+  return rate ? { fulfillment: 'delivery', methodId, eta: rate.eta, rate: { feeCents: rate.feeCents, freeOverCents: rate.freeOverCents } } : none;
 }

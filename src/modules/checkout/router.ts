@@ -1,14 +1,14 @@
-import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import type { AppContext } from '../../context.js';
-import { branches, idempotencyKeys, shippingMethods, shippingRates } from '../../db/schema/index.js';
+import { branches, idempotencyKeys, shippingMethods } from '../../db/schema/index.js';
 import { validate } from '../../middleware/validate.js';
 import { allowsPickup } from '../branches/pickup.js';
 import { cartOwner } from '../cart/owner.js';
 import { findCart } from '../cart/service.js';
 import { langSchema, pick, type Lang } from '../catalog/i18n.js';
-import { deliveryRate, type DeliveryChoice } from '../pricing/context.js';
+import { deliveryOption, type DeliveryChoice } from '../pricing/context.js';
 import { availablePaymentMethods, paymentMethodsEnabled } from '../settings/payments.js';
 import { pricedCheckout } from './pricing.js';
 import { requestHash, withIdempotency } from './idempotency.js';
@@ -59,17 +59,11 @@ export function checkoutRouter(ctx: AppContext): Router {
     for (const methodId of DELIVERY_METHODS) {
       const method = methods.find((m) => m.id === methodId);
       if (!method) continue;
-      const rate = input.provinceCode ? await deliveryRate(db, { fulfillment: 'delivery', methodId, provinceCode: input.provinceCode }) : null;
-      const fee = rate?.rate ? priced.reprice(rate).shippingCents : null;
-      const [eta] = rate?.rate
-        ? await db
-            .select({ eta: shippingRates.etaI18n })
-            .from(shippingRates)
-            .where(and(eq(shippingRates.methodId, methodId), or(eq(shippingRates.provinceCode, input.provinceCode!), isNull(shippingRates.provinceCode))))
-            .orderBy(sql`${shippingRates.provinceCode} is null`)
-            .limit(1)
-        : [];
-      shippingOptions.push({ methodId, name: pick(method.nameI18n, lang), available: fee !== null, feeCents: fee, eta: pick(eta?.eta ?? null, lang) });
+      const rate = priced.delivery.methodId === methodId
+        ? priced.delivery
+        : await deliveryOption(db, { fulfillment: 'delivery', methodId, provinceCode: input.provinceCode });
+      const fee = rate.rate ? priced.reprice(rate).shippingCents : null;
+      shippingOptions.push({ methodId, name: pick(method.nameI18n, lang), available: fee !== null, feeCents: fee, eta: pick(rate.eta ?? null, lang) });
     }
     const pickupBranches = (await db.select({ id: branches.id, name: branches.name, pickupEnabled: branches.pickupEnabled }).from(branches).orderBy(asc(branches.sort)))
       .filter((b) => allowsPickup(b, pilotBranchId))

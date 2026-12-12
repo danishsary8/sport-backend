@@ -126,3 +126,11 @@ Without the secret, production keeps serving the catalog but returns 503 for hum
 new accounts. Use a separate monitor on `/health/signup` to check the Turnstile configuration.
 The Round 6 storefront lets returning email and Google users sign in when this setting is missing.
 Verify `/ready` returns HTTP 200 with `{"status":"ready"}`, then test sign-in separately.
+
+### Uptime checks
+
+Keep Render on `/ready`. In UptimeRobot use separate five-minute HTTP monitors for the storefront,
+the API's `/ready` (database) and `/health/signup` (production verification configuration).
+For the last two, require HTTP 200 and the respective keywords `ready` and `configured`.
+Confirm the alert contact with a test notification. These checks do not validate a real Firebase
+login or bank settlement. Rehearse both separately before accepting payments.

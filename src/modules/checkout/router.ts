@@ -2,13 +2,14 @@ import { and, asc, eq, sql } from 'drizzle-orm';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import type { AppContext } from '../../context.js';
-import { branches, idempotencyKeys, shippingMethods } from '../../db/schema/index.js';
+import { branches, idempotencyKeys, shippingMethods, shippingRates } from '../../db/schema/index.js';
 import { validate } from '../../middleware/validate.js';
 import { allowsPickup } from '../branches/pickup.js';
 import { cartOwner } from '../cart/owner.js';
 import { findCart } from '../cart/service.js';
 import { langSchema, pick, type Lang } from '../catalog/i18n.js';
-import { deliveryOption, type DeliveryChoice } from '../pricing/context.js';
+import { loadReturnRules } from '../rma/rules.js';
+import { PHNOM_PENH, deliveryOption, type DeliveryChoice } from '../pricing/context.js';
 import { availablePaymentMethods, paymentMethodsEnabled } from '../settings/payments.js';
 import { pricedCheckout } from './pricing.js';
 import { requestHash, withIdempotency } from './idempotency.js';
@@ -38,6 +39,26 @@ export function deliveryChoiceOf(input: Pick<QuoteInput, 'fulfillment' | 'shippi
 export function checkoutRouter(ctx: AppContext): Router {
   const router = Router();
   const { db } = ctx.database;
+
+  router.get('/checkout/policy', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const { exchangeDays, refundDays } = await loadReturnRules(db);
+    const rates = ctx.config.pickupPilotBranchId ? [] : await db.select({
+      method: shippingRates.methodId, province: shippingRates.provinceCode,
+      feeCents: shippingRates.feeCents, freeOverCents: shippingRates.freeOverCents,
+    }).from(shippingRates).innerJoin(shippingMethods, eq(shippingMethods.id, shippingRates.methodId))
+      .where(eq(shippingMethods.active, true));
+    const rider = rates.filter((r) => r.method === 'pp_rider');
+    const courier = rates.filter((r) => r.method === 'province_courier' && r.province !== PHNOM_PENH);
+    const summary = (rate: typeof rates[number] | undefined) =>
+      rate ? { feeCents: rate.feeCents, freeOverCents: rate.freeOverCents } : null;
+    // Province-specific overrides mean a single national price would be misleading.
+    res.json({
+      exchangeDays, refundDays, pickupOnly: !!ctx.config.pickupPilotBranchId,
+      rider: summary(rider.find((r) => r.province === PHNOM_PENH) ?? rider.find((r) => r.province === null)),
+      courier: summary(courier.length === 1 && courier[0]?.province === null ? courier[0] : undefined),
+    });
+  });
 
   router.post('/checkout/quote', ...ctx.guestOrMember, validate({ body: quoteSchema }), async (req: Request, res) => {
     res.setHeader('Cache-Control', 'no-store');

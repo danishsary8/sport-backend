@@ -116,3 +116,17 @@ describe('POST /v1/checkout/quote', () => {
     expect(quote.body.cart.lines).toEqual([]);
   });
 });
+
+it('reports current delivery and return settings for the help pages', async () => {
+  const get = () => request(ctx.app).get('/v1/checkout/policy').expect(200);
+  const initial = (await get()).body;
+  expect(initial).toMatchObject({ rider: { feeCents: 200, freeOverCents: 5000 }, courier: { feeCents: 200 }, pickupOnly: false });
+  try {
+    await q("update shipping_rates set fee_cents = 425 where method_id = 'pp_rider' and province_code = '12'");
+    await q("update settings set value = jsonb_set(value, '{refundDays}', '7') where key = 'return_rules'");
+    expect((await get()).body).toMatchObject({ rider: { feeCents: 425 }, refundDays: 7 });
+  } finally {
+    await q("update shipping_rates set fee_cents = $1 where method_id = 'pp_rider' and province_code = '12'", [initial.rider.feeCents]);
+    await q("update settings set value = jsonb_set(value, '{refundDays}', to_jsonb($1::int)) where key = 'return_rules'", [initial.refundDays]);
+  }
+});

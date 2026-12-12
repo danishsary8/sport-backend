@@ -116,6 +116,14 @@ export function adminStockRouter(ctx: AppContext): Router {
         order by p.name_i18n->>'en', p.id
         limit ${query.pageSize} offset ${(query.page - 1) * query.pageSize}`);
       const ids = page.rows.map((r) => r.pid);
+      // The window count rides on the page's rows; a page past the end (its sizes just got counted or
+      // restocked) has none, so count the list on its own rather than tell the screen it is empty.
+      let total = page.rows[0]?.total ?? 0;
+      if (!ids.length && query.page > 1) {
+        const n = await db.execute<{ n: number }>(sql`
+          with r as (${rows}) select count(*)::int as n from (select pid from r group by pid having bool_or(${match})) hits`);
+        total = n.rows[0]?.n ?? 0;
+      }
       const detail = ids.length
         ? await db.execute<{
             product_id: string; slug: string; name: string; status: string; category: string | null; image: string | null;
@@ -153,7 +161,7 @@ export function adminStockRouter(ctx: AppContext): Router {
         view: query.view,
         page: query.page,
         pageSize: query.pageSize,
-        total: page.rows[0]?.total ?? 0,
+        total,
         counts: counts.rows[0] ?? { all: 0, low: 0, out: 0, count: 0 },
         products: [...products.values()],
       });

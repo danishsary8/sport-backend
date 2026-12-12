@@ -69,8 +69,12 @@ describe('store credit', () => {
     const row = (await q('select total_cents, credit_cents from orders')).rows[0];
     expect(row.total_cents + row.credit_cents).toBe(full);
 
+    await q("update orders set contact_email = 'credit@example.com'");
     await request(ctx.app).post(`/v1/admin/orders/${body.order.number}/cancel`).set(bearer(admin)).send({ reason: 'Customer asked' }).expect(200);
     expect(await balance()).toBe(1000);
+    // The customer hears the credit is back; nothing was paid, so no refund is promised.
+    const told = (await q("select payload from notification_outbox where template = 'status_changed' and payload->>'status' = 'cancelled' and payload->>'number' = $1", [body.order.number])).rows;
+    expect(told.map((r) => r.payload.cancelled)).toEqual([{ refundCents: 0, creditBackCents: 1000 }]);
     // A second restore is never made.
     expect((await q("select count(*)::int as n from store_credit_ledger where reason = 'order_restore'")).rows[0].n).toBe(1);
   });

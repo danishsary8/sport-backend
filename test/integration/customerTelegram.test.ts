@@ -70,6 +70,26 @@ describe('customer order updates on Telegram', () => {
     expect(sent[1]!.text).toContain('open your order on the Sport Heaven website');
   });
 
+  it('tells the chat that had the updates when the order is linked to another chat', async () => {
+    const ctx = memberApp(database, undefined, { telegramBot: bot });
+    const secret = testConfig().cookieSecret;
+    const start = (chat: number) =>
+      request(ctx.app).post('/v1/webhooks/telegram').set('x-telegram-bot-api-secret-token', webhookSecret(secret)).send({ message: { text: `/start ${linkCode(NUMBER, secret)}`, chat: { id: chat } } }).expect(200);
+    await q('update orders set telegram_chat_id = $2 where number = $1', [NUMBER, '4242']);
+    sent.length = 0;
+
+    // The same chat tapping Start again changes nothing and warns nobody.
+    await start(4242);
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent.map((m) => m.chatId)).toEqual(['4242']);
+
+    await start(5151);
+    await expect.poll(() => sent.length).toBe(3);
+    expect((await q('select telegram_chat_id from orders where number = $1', [NUMBER])).rows[0].telegram_chat_id).toBe('5151');
+    const warning = sent.find((m) => m.chatId === '4242' && m !== sent[0]);
+    expect(warning?.text).toContain(`Updates for order ${NUMBER} now go to another Telegram account`);
+  });
+
   it('says Telegram is not available when the shop has no bot', async () => {
     const ctx = memberApp(database);
     const token = signOrderToken(NUMBER, testConfig().cookieSecret, new Date());

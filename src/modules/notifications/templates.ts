@@ -17,6 +17,10 @@ export interface OrderNotice {
   question?: { productName: string; authorName: string; text: string };
   /** Sizes that are running out (low_stock). */
   lowStock?: { name: string; size: string; left: number }[];
+  /** Sizes that also ran low but did not fit in the message. */
+  lowStockMore?: number;
+  /** A cancelled order: money to refund (it was paid) and store credit given back. */
+  cancelled?: { refundCents: number; creditBackCents: number };
   /** A size a customer asked to hear about is back (back_in_stock). */
   backInStock?: { name: string; size: string; url: string };
 }
@@ -63,12 +67,18 @@ export function render(template: Template, n: OrderNotice, channel: 'telegram' |
       subject = customer ? `Payment received for order ${n.number}` : `Paid: ${n.number}`;
       lines =
         customer
-          ? [`Hi ${n.contactName},`, `We received your payment of ${usd(n.totalCents)} for order ${n.number}.`, ...itemLines(n), 'We will contact you when it is on its way.']
+          ? [`Hi ${n.contactName},`, `We received your payment of ${usd(n.totalCents)} for order ${n.number}.`, ...itemLines(n), n.fulfillment === 'pickup' ? 'We will let you know when it is ready to collect from the store.' : 'We will contact you when it is on its way.']
           : [`✅ Paid ${n.number}: ${usd(n.totalCents)} · ${n.fulfillment}`, `Contact: ${n.contactName} ${n.contactPhone} via ${n.contactChannel}`, ...itemLines(n)];
       break;
     case 'status_changed':
       subject = `Order ${n.number}: ${words(n.status)}`;
-      lines = [`Hi ${n.contactName},`, STATUS_COPY[n.status] ?? `Your order ${n.number} is now ${words(n.status)}.`, `Order ${n.number} · status: ${words(n.status)}`];
+      lines = [
+        `Hi ${n.contactName},`,
+        STATUS_COPY[n.status] ?? `Your order ${n.number} is now ${words(n.status)}.`,
+        ...(n.cancelled?.refundCents ? [`We will refund ${usd(n.cancelled.refundCents)} to your original payment method.`] : []),
+        ...(n.cancelled?.creditBackCents ? [`The ${usd(n.cancelled.creditBackCents)} store credit you used is back on your account.`] : []),
+        `Order ${n.number} · status: ${words(n.status)}`,
+      ];
       break;
     case 'rma_requested': {
       const r = n.rma!;
@@ -102,8 +112,14 @@ export function render(template: Template, n: OrderNotice, channel: 'telegram' |
     }
     case 'low_stock': {
       const list = n.lowStock ?? [];
-      subject = `Low stock: ${list.length} size(s)`;
-      lines = [`📦 Running low (${list.length}):`, ...list.map((i) => `• ${i.name} (${i.size}): ${i.left} left`), 'Restock in Admin → Stock.'];
+      const more = n.lowStockMore ?? 0;
+      subject = `Low stock: ${list.length + more} size(s)`;
+      lines = [
+        `📦 Running low (${list.length + more}):`,
+        ...list.map((i) => `• ${i.name} (${i.size}): ${i.left} left`),
+        ...(more > 0 ? [`…and ${more} more: see Admin → Reorder.`] : []),
+        'Restock in Admin → Stock.',
+      ];
       break;
     }
     case 'back_in_stock': {

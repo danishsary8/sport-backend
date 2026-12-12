@@ -39,6 +39,10 @@ describe('admin sales reports', () => {
     expect((await get(`/reports/sales?from=${today()}&to=${today()}`, staff)).status).toBe(403);
     expect((await get('/reports/sales?from=2026-02-01&to=2026-01-01')).status).toBe(400);
     expect((await get('/reports/sales?from=2024-01-01&to=2026-01-01')).status).toBe(400);
+    // Dates that look right but do not exist are a clear 400, not a server error.
+    for (const bad of ['from=2026-02-31&to=2026-03-01', 'from=2026-01-01&to=2026-13-01', 'from=2026-00-10&to=2026-01-01'])
+      expect((await get(`/reports/sales?${bad}`)).status, bad).toBe(400);
+    expect((await get('/reports/sales.csv?from=2026-02-30&to=2026-03-01')).status).toBe(400);
   });
 
   it('counts a paid order in totals, days, stores, payment methods and products', async () => {
@@ -58,10 +62,29 @@ describe('admin sales reports', () => {
     expect(empty.body.days).toHaveLength(7);
   });
 
+  it('counts refunds only for the chosen store, like the sales', async () => {
+    const userId = (await q("select id from users where firebase_uid = 'rep-admin'")).rows[0].id;
+    const orderId = (await q('select id from orders where number = $1', [orderNumber])).rows[0].id;
+    const supplied = (await q('select distinct a.branch_id from order_item_allocations a join order_items i on i.id = a.order_item_id where i.order_id = $1', [orderId])).rows.map((r) => r.branch_id as string);
+    const other = (await q('select id from branches where id <> all($1::text[]) order by sort limit 1', [supplied])).rows[0].id as string;
+    await q("insert into rma_requests (number, order_id, user_id, resolution, status, refund_cents, decided_at) values ('RMA-TEST-REP1', $1, $2, 'refund', 'approved', 1500, now())", [orderId, userId]);
+    try {
+      const mine = await get(`/reports/sales?from=${today()}&to=${today()}&branch=${supplied[0]}`).expect(200);
+      expect(mine.body.totals.refundedCents).toBe(1500);
+      const elsewhere = await get(`/reports/sales?from=${today()}&to=${today()}&branch=${other}`).expect(200);
+      expect(elsewhere.body.totals.orders).toBe(0);
+      expect(elsewhere.body.totals).toMatchObject({ refunds: 0, refundedCents: 0 });
+    } finally {
+      await q("delete from rma_requests where number = 'RMA-TEST-REP1'");
+    }
+  });
+
   it('downloads orders and products as CSV', async () => {
     const o = await get(`/reports/sales.csv?from=${today()}&to=${today()}`).expect(200);
     expect(o.headers['content-type']).toMatch(/text\/csv/);
     expect(o.text).toContain('Order,Paid (Phnom Penh)');
+    // Merchandise - discount + delivery - store credit = total, so each row adds up.
+    expect(o.text).toContain('Delivery (USD),Store credit (USD),Total (USD)');
     expect(o.text).toContain(orderNumber);
     const p = await get(`/reports/sales.csv?type=products&from=${today()}&to=${today()}`).expect(200);
     expect(p.text).toContain(JERSEY);

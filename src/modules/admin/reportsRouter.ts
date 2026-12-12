@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
+import { calendarDay } from '../../lib/dates.js';
 import type { AppContext } from '../../context.js';
 import { AppError } from '../../lib/errors.js';
 import { requireRole } from '../../middleware/auth.js';
@@ -13,7 +14,7 @@ import { cell } from './productsCsv.js';
  * "Sold" = paid and not cancelled or expired, counted on the day it was paid.
  */
 
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
+const day = calendarDay;
 const rangeQuery = z
   .object({ from: day, to: day, branch: z.string().trim().max(40).optional() })
   .refine((q) => q.from <= q.to, { message: 'The start must be on or before the end', path: ['from'] })
@@ -44,8 +45,12 @@ export function adminReportsRouter(ctx: AppContext): Router {
     const itemBranch = branch
       ? sql`and (exists (select 1 from order_item_allocations a where a.order_item_id = oi.id and a.branch_id = ${branch}) or o.pickup_branch_id = ${branch})`
       : sql``;
+    // A return counts for a store the same way its order does: the store supplied it or it was picked up there.
+    const refundBranch = branch
+      ? sql`and exists (select 1 from orders o where o.id = r.order_id ${orderBranch})`
+      : sql``;
     const sold = sql`o.payment_status = 'paid' and o.status not in ('cancelled', 'expired') and o.paid_at >= ${start} and o.paid_at < ${end}`;
-    return { sold: sql`${sold} ${orderBranch}`, soldItems: sql`${sold} ${itemBranch}`, from, to };
+    return { sold: sql`${sold} ${orderBranch}`, soldItems: sql`${sold} ${itemBranch}`, refundBranch, from, to };
   };
 
   router.get('/admin/reports/sales', ...admin, validate({ query: rangeQuery }), async (req, res) => {
@@ -62,7 +67,8 @@ export function adminReportsRouter(ctx: AppContext): Router {
         select count(*)::int as n, coalesce(sum(r.refund_cents), 0)::int as cents from rma_requests r
         where r.status = 'approved' and r.refund_cents > 0
           and coalesce(r.decided_at, r.created_at) >= (${f.from}::date::timestamp at time zone 'Asia/Phnom_Penh')
-          and coalesce(r.decided_at, r.created_at) < ((${f.to}::date + 1)::timestamp at time zone 'Asia/Phnom_Penh')`),
+          and coalesce(r.decided_at, r.created_at) < ((${f.to}::date + 1)::timestamp at time zone 'Asia/Phnom_Penh')
+          ${f.refundBranch}`),
       db.execute<{ date: string; orders: number; revenue: number }>(sql`
         select to_char(d, 'YYYY-MM-DD') as date, count(o.id)::int as orders, coalesce(sum(o.total_cents), 0)::int as revenue
         from generate_series(${f.from}::date, ${f.to}::date, interval '1 day') d
@@ -130,16 +136,16 @@ export function adminReportsRouter(ctx: AppContext): Router {
       lines = [['Product', 'Web address', 'Brand', 'Category', 'Size', 'SKU', 'Units', 'Revenue (USD)']];
       for (const r of rows.rows) lines.push([r.name, r.slug, r.brand ?? '', r.category ?? '', r.size, r.sku, String(r.units), dollars(r.revenue)]);
     } else {
-      const rows = await db.execute<{ number: string; paid: string; status: string; fulfillment: string; branch: string | null; method: string; units: number; merchandise: number; discount: number; shipping: number; total: number; promo: string | null; name: string; phone: string }>(sql`
+      const rows = await db.execute<{ number: string; paid: string; status: string; fulfillment: string; branch: string | null; method: string; units: number; merchandise: number; discount: number; shipping: number; credit: number; total: number; promo: string | null; name: string; phone: string }>(sql`
         select o.number, to_char(o.paid_at at time zone 'Asia/Phnom_Penh', 'YYYY-MM-DD HH24:MI') as paid, o.status, o.fulfillment,
           o.pickup_branch_id as branch, o.payment_method as method,
           (select coalesce(sum(qty), 0)::int from order_items i where i.order_id = o.id) as units,
-          o.merchandise_cents as merchandise, o.discount_cents as discount, o.shipping_cents as shipping, o.total_cents as total,
+          o.merchandise_cents as merchandise, o.discount_cents as discount, o.shipping_cents as shipping, o.credit_cents as credit, o.total_cents as total,
           o.promo_code as promo, o.contact_name as name, o.contact_phone_e164 as phone
         from orders o where ${f.sold} order by o.paid_at`);
-      lines = [['Order', 'Paid (Phnom Penh)', 'Status', 'Fulfilment', 'Pickup store', 'Payment', 'Units', 'Merchandise (USD)', 'Discount (USD)', 'Delivery (USD)', 'Total (USD)', 'Promo code', 'Customer', 'Phone']];
+      lines = [['Order', 'Paid (Phnom Penh)', 'Status', 'Fulfilment', 'Pickup store', 'Payment', 'Units', 'Merchandise (USD)', 'Discount (USD)', 'Delivery (USD)', 'Store credit (USD)', 'Total (USD)', 'Promo code', 'Customer', 'Phone']];
       for (const r of rows.rows) {
-        lines.push([r.number, r.paid, r.status, r.fulfillment, r.branch ?? '', r.method, String(r.units), dollars(r.merchandise), dollars(r.discount), dollars(r.shipping), dollars(r.total), r.promo ?? '', r.name, r.phone]);
+        lines.push([r.number, r.paid, r.status, r.fulfillment, r.branch ?? '', r.method, String(r.units), dollars(r.merchandise), dollars(r.discount), dollars(r.shipping), dollars(r.credit), dollars(r.total), r.promo ?? '', r.name, r.phone]);
       }
     }
     if (lines.length > 50_001) throw new AppError('too_large', 413, 'Pick a shorter date range');

@@ -45,6 +45,36 @@ describe('low-stock alert', () => {
     expect(await checkLowStock(database.db)).toBe(1);
   });
 
+  it('leaves out sizes the shop no longer sells', async () => {
+    await q('update stock set on_hand = 50, reserved = 0');
+    await q("delete from settings where key = 'low_stock_alert_state'");
+    expect(await checkLowStock(database.db)).toBe(0);
+    const other = (await q("select v.id from variants v join products p on p.id = v.product_id where p.status = 'active' and v.id <> $1 order by v.sku limit 1", [variantId])).rows[0].id;
+    await q("update variants set status = 'inactive' where id = $1", [other]);
+    try {
+      await q('update stock set on_hand = 0 where variant_id = $1', [other]);
+      expect(await checkLowStock(database.db)).toBe(0);
+    } finally {
+      await q("update variants set status = 'active' where id = $1", [other]);
+    }
+  });
+
+  it('says how many more sizes ran low when the list is too long to show', async () => {
+    await q('update stock set on_hand = 50, reserved = 0');
+    await q("delete from settings where key = 'low_stock_alert_state'");
+    await q('delete from notification_outbox');
+    expect(await checkLowStock(database.db)).toBe(0);
+    await q(`update stock set on_hand = 0 where variant_id in (
+      select v.id from variants v join products p on p.id = v.product_id where p.status = 'active' and v.status = 'active' order by v.sku limit 45)`);
+    expect(await checkLowStock(database.db)).toBe(45);
+    const telegram = new FakeNotifier('telegram');
+    await processOutbox(database.db, { telegram, email: new FakeNotifier('email') }, new Date());
+    const text = telegram.sent[0]!.text;
+    expect(text.startsWith('📦 Running low (45):')).toBe(true);
+    expect(text.split('\n').filter((l) => l.startsWith('• '))).toHaveLength(40);
+    expect(text).toContain('…and 5 more: see Admin → Reorder.');
+  });
+
   it('is off when the setting is 0', async () => {
     await q("insert into settings (key, value) values ('low_stock_alert', '{\"units\": 0}') on conflict (key) do update set value = excluded.value");
     await q("update stock set on_hand = 0");

@@ -6,7 +6,7 @@ const STATE_KEY = 'low_stock_alert_state';
 export const DEFAULT_LOW_STOCK_UNITS = 2;
 
 /**
- * Low-stock alert: sizes of active products with this many or fewer left to sell (on hand minus reserved, all
+ * Low-stock alert: active sizes of active products with this many or fewer left to sell (on hand minus reserved, all
  * stores) go to the shop's Telegram chat, once each. A size that is restocked above the line and runs low again
  * is sent again. Sizes that are already at 0 count too (sold out). The line is the low_stock_alert setting (0 = off).
  */
@@ -21,6 +21,7 @@ export async function checkLowStock(db: Db): Promise<number> {
     from variants v
     join products p on p.id = v.product_id and p.status = 'active'
     left join stock s on s.variant_id = v.id
+    where v.status = 'active'
     group by v.id, p.name_i18n, p.slug, v.size_label, v.size_sort
     having greatest(coalesce(sum(s.on_hand - s.reserved), 0), 0) <= ${units}
     order by units_left, name, v.size_sort`);
@@ -40,6 +41,8 @@ export async function checkLowStock(db: Db): Promise<number> {
     await enqueueMessage(tx, 'telegram', 'ops', 'low_stock', {
       number: '', status: '', totalCents: 0, totalKhr: 0, contactName: '', contactPhone: '', contactChannel: '', fulfillment: '', items: [],
       lowStock: shown.map((r) => ({ name: r.name, size: r.size, left: r.units_left })),
+      // The rest are remembered as sent too, so the message must say they exist.
+      lowStockMore: fresh.length - shown.length,
     });
     return fresh.length;
   });

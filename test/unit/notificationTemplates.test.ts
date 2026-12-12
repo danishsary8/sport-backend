@@ -23,6 +23,22 @@ describe('notification templates', () => {
     expect(m.html).toContain('&lt;script&gt;');
   });
 
+  it('tells a pickup customer the order will be ready to collect, not that it is on its way', () => {
+    expect(render('payment_received', notice, 'email').text).toContain('when it is on its way');
+    const pickup = render('payment_received', { ...notice, fulfillment: 'pickup' }, 'email').text;
+    expect(pickup).not.toContain('on its way');
+    expect(pickup).toContain('ready to collect');
+  });
+
+  it('tells the customer of a cancelled paid order what comes back to them', () => {
+    const plain = render('status_changed', { ...notice, status: 'cancelled' }, 'email').text;
+    expect(plain).toContain('Your order was cancelled.');
+    expect(plain).not.toContain('refund');
+    const paid = render('status_changed', { ...notice, status: 'cancelled', cancelled: { refundCents: 5250, creditBackCents: 1000 } }, 'telegram', 'customer').text;
+    expect(paid).toContain('We will refund $52.50 to your original payment method.');
+    expect(paid).toContain('The $10.00 store credit you used is back on your account.');
+  });
+
   it('marks refund alerts as urgent for ops', () => {
     const m = render('needs_refund', { ...notice, reason: 'paid after expiry; stock gone' }, 'telegram');
     expect(m.text.startsWith('🔴 URGENT')).toBe(true);

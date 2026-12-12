@@ -84,6 +84,15 @@ describe('refunds', () => {
     await request(ctx.app).post(`/v1/admin/returns/${res.body.return.number}/decision`).set(bearer(admin)).send({ decision: 'approve' }).expect(409);
   });
 
+  it('sends the decision to the Telegram chat that follows the order, also when there is no email', async () => {
+    await q("update users set email = null where firebase_uid = 'rma-member'");
+    const order = await deliveredOrder([{ variantId: v.jerseyM, qty: 1 }]);
+    await q("update orders set contact_email = null, telegram_chat_id = '777001' where number = $1", [order.number]);
+    const res = await ask({ orderNumber: order.number, resolution: 'refund', items: [{ orderItemId: order.items[0].id, qty: 1, reason: 'Too small' }] }).expect(201);
+    await request(ctx.app).post(`/v1/admin/returns/${res.body.return.number}/decision`).set(bearer(admin)).send({ decision: 'approve' }).expect(200);
+    expect((await q("select channel, recipient from notification_outbox where template = 'rma_decided'")).rows).toEqual([{ channel: 'telegram', recipient: '777001' }]);
+  });
+
   it('closes refunds after 14 days but allows day 13', async () => {
     const late = await deliveredOrder([{ variantId: v.jerseyM, qty: 1 }], 15);
     const res = await ask({ orderNumber: late.number, resolution: 'refund', items: [{ orderItemId: late.items[0].id, qty: 1, reason: 'x' }] }).expect(400);

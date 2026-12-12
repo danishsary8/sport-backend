@@ -26,6 +26,10 @@ export async function enqueueOrderNotifications(tx: Exec, event: Template, order
       const s = i.snapshot as Partial<ProductSnapshot>;
       return { name: s.name?.en ?? 'Item', size: s.size ?? '', qty: i.qty };
     }),
+    // A cancelled order tells the customer what comes back: the money (it was paid) and the credit they used.
+    ...(order.status === 'cancelled'
+      ? { cancelled: { refundCents: order.needsRefund && order.paymentStatus === 'paid' ? order.totalCents : 0, creditBackCents: order.userId ? order.creditCents : 0 } }
+      : {}),
     ...extra,
   };
   const rows: { channel: 'telegram' | 'email'; recipient: string }[] = [];
@@ -42,18 +46,18 @@ export async function enqueueMessage(tx: Exec, channel: 'telegram' | 'email', re
   await tx.insert(notificationOutbox).values({ channel, recipient, template, payload: payload as unknown as Record<string, unknown> });
 }
 
-/** Return requests go to ops; decisions go to the member (account email, else the order's contact email). */
+/** Return requests go to ops; decisions go to the member (account email, else the order's contact email, plus the order's Telegram chat). */
 export async function enqueueRmaNotification(tx: Exec, template: 'rma_requested' | 'rma_decided', rmaId: string): Promise<void> {
   const r = await tx.execute<{
     number: string; resolution: string; status: string; refund_cents: number; credit_cents: number; decision_note: string | null; item_count: number;
     order_number: string; status_o: string; total_cents: number; total_khr: number; contact_name: string; contact_phone_e164: string;
-    contact_channel: string; fulfillment: string; contact_email: string | null; user_email: string | null;
+    contact_channel: string; fulfillment: string; contact_email: string | null; user_email: string | null; telegram_chat_id: string | null;
   }>(sql`
     select r.number, r.resolution, r.status, r.refund_cents, r.decision_note,
       (select coalesce(sum(delta_cents), 0)::int from store_credit_ledger l where l.rma_id = r.id and l.reason = 'rma') as credit_cents,
       (select coalesce(sum(qty), 0)::int from rma_items i where i.rma_id = r.id) as item_count,
       o.number as order_number, o.status as status_o, o.total_cents, o.total_khr, o.contact_name, o.contact_phone_e164, o.contact_channel,
-      o.fulfillment, o.contact_email, u.email as user_email
+      o.fulfillment, o.contact_email, o.telegram_chat_id, u.email as user_email
     from rma_requests r join orders o on o.id = r.order_id left join users u on u.id = r.user_id where r.id = ${rmaId}`);
   const row = r.rows[0];
   if (!row) return;
@@ -66,6 +70,8 @@ export async function enqueueRmaNotification(tx: Exec, template: 'rma_requested'
   else {
     const to = row.user_email ?? row.contact_email;
     if (to) await enqueueMessage(tx, 'email', to, template, payload);
+    // Like status updates: the customer asked for this order's news on Telegram (often their only channel).
+    if (row.telegram_chat_id) await enqueueMessage(tx, 'telegram', row.telegram_chat_id, template, payload);
   }
 }
 

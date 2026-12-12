@@ -43,6 +43,11 @@ export async function updateProfile(db: Db, user: UserRow, patch: ProfilePatch):
  * The database step comes first, so the account is locked out even if Firebase is unreachable.
  */
 export async function deleteAccount(db: Db, identity: IdentityProvider, logger: Logger, user: UserRow): Promise<void> {
+  // Like a role change, giving up a staff role takes another admin: otherwise the last admin could
+  // lock everyone out of the admin for good (a deleted account can never sign in again).
+  if (user.role !== 'customer') {
+    throw new AppError('staff_account', 409, 'This is a staff account: ask another admin to make it a customer account first, then delete it');
+  }
   await db.transaction(async (tx) => {
     // Same lock as address writes, so an address saved concurrently can't outlive the deletion.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`addresses:${user.id}`}))`);

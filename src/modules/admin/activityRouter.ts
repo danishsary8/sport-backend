@@ -1,11 +1,12 @@
 import { sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
+import { calendarDay } from '../../lib/dates.js';
 import type { AppContext } from '../../context.js';
 import { requireRole } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const day = calendarDay;
 const query = z.object({
   actor: z.string().uuid().optional(),
   area: z.string().regex(/^[a-z-]{1,40}$/).optional(),

@@ -11,16 +11,26 @@ for (const [net, bits] of [
   ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
   ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
 ] as const) blocked.addSubnet(net, bits, 'ipv4');
-for (const [net, bits] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['2001:db8::', 32], ['64:ff9b::', 96]] as const) blocked.addSubnet(net, bits, 'ipv6');
+for (const [net, bits] of [['::', 96], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['2001:db8::', 32], ['64:ff9b::', 96]] as const) blocked.addSubnet(net, bits, 'ipv6');
 
-/** True only for addresses on the public internet (private, loopback, link-local, metadata and special ranges are refused). */
+/**
+ * True only for addresses on the public internet (private, loopback, link-local, metadata and special ranges are
+ * refused, also when wrapped in IPv6: v4-mapped, the deprecated v4-compatible ::/96, and 6to4).
+ */
 export function isPublicAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 0) return false;
   if (family === 6) {
     const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
     if (mapped) return isPublicAddress(mapped[1]!);
-    return !blocked.check(address, 'ipv6');
+    if (blocked.check(address, 'ipv6')) return false;
+    // 6to4 (2002::/16) carries an IPv4 address in its next 32 bits: it is only as public as that address.
+    const sixToFour = /^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4})(:|$)/i.exec(address);
+    if (sixToFour) {
+      const [hi, lo] = [parseInt(sixToFour[1]!, 16), parseInt(sixToFour[2]!, 16)];
+      return isPublicAddress(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+    }
+    return true;
   }
   return !blocked.check(address, 'ipv4');
 }

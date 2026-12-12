@@ -326,3 +326,16 @@ it('recovers a committed guest order only for the original bag without another p
   await agent.post(path).set(idem()).expect(200, { status: 'missing' });
   expect((await q('select count(*)::int as n from orders')).rows[0].n).toBe(1);
 });
+
+it('waits for a live claim and releases a checkout abandoned during a restart', async () => {
+  const agent = await guestWithBag([{ variantId: v.jerseyM, qty: 1 }]);
+  const headers = idem();
+  const key = headers['Idempotency-Key'];
+  await q("insert into idempotency_keys(scope, key, request_hash) select 'guest:' || guest_token, $1, 'pending' from carts where guest_token is not null", [key]);
+  const recover = () => agent.post('/v1/checkout/recover').set(headers);
+  await recover().send({ extra: true }).expect(400);
+  await recover().expect(200, { status: 'processing' });
+  await q("update idempotency_keys set created_at = now() - interval '2 minutes' where key = $1", [key]);
+  await recover().expect(200, { status: 'missing' });
+  expect((await q('select count(*)::int as n from orders')).rows[0].n).toBe(0);
+});

@@ -1,8 +1,8 @@
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import type { AppContext } from '../../context.js';
-import { branches, idempotencyKeys, shippingMethods, shippingRates } from '../../db/schema/index.js';
+import { branches, shippingMethods, shippingRates } from '../../db/schema/index.js';
 import { validate } from '../../middleware/validate.js';
 import { allowsPickup } from '../branches/pickup.js';
 import { cartOwner } from '../cart/owner.js';
@@ -12,7 +12,7 @@ import { loadReturnRules } from '../rma/rules.js';
 import { PHNOM_PENH, deliveryOption, type DeliveryChoice } from '../pricing/context.js';
 import { availablePaymentMethods, paymentMethodsEnabled } from '../settings/payments.js';
 import { pricedCheckout } from './pricing.js';
-import { requestHash, withIdempotency } from './idempotency.js';
+import { recoverCheckout, requestHash, withIdempotency } from './idempotency.js';
 import { placeOrderSchema, type PlaceOrderInput } from './orderInput.js';
 import { placeOrder, type PlacedOrder } from './placeOrder.js';
 import { AppError } from '../../lib/errors.js';
@@ -108,9 +108,7 @@ export function checkoutRouter(ctx: AppContext): Router {
     const scope = owner.kind === 'member' ? `user:${owner.userId}` : owner.token ? `guest:${owner.token}` : null;
     const key = req.get('idempotency-key')?.trim();
     if (!key || key.length > 64) throw new AppError('idempotency_key_required', 400, 'Missing order key');
-    const [claim] = scope ? await db.select({ response: idempotencyKeys.response }).from(idempotencyKeys)
-      .where(and(eq(idempotencyKeys.scope, scope), eq(idempotencyKeys.key, key),
-        sql`${idempotencyKeys.createdAt} > now() - interval '24 hours'`)) : [];
+    const claim = scope ? await recoverCheckout(db, scope, key) : undefined;
     if (!claim) return void res.json({ status: 'missing' });
     if (!claim.response) return void res.json({ status: 'processing' });
     const { order, orderAccessToken } = claim.response as PlacedOrder;

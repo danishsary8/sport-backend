@@ -10,6 +10,18 @@ type Response = { status: number; body: unknown };
 type SaveCommittedResponse = (tx: Tx, response: Response) => Promise<void>;
 const inProgress = () => new AppError('request_in_progress', 409, 'This order is already being placed; please wait');
 
+// A restart can leave an unfinished claim. Retire it only after the same lease
+// used for takeover. A concurrent order commit either wins the row lock and is
+// returned below, or loses its claim and rolls back inside saveCommittedResponse.
+export async function recoverCheckout(db: Db, scope: string, key: string) {
+  const match = and(eq(idempotencyKeys.scope, scope), eq(idempotencyKeys.key, key));
+  await db.delete(idempotencyKeys).where(and(match, isNull(idempotencyKeys.statusCode),
+    lt(idempotencyKeys.createdAt, new Date(Date.now() - IN_PROGRESS_MS))));
+  const [claim] = await db.select({ response: idempotencyKeys.response }).from(idempotencyKeys)
+    .where(and(match, sql`${idempotencyKeys.createdAt} > now() - interval '24 hours'`));
+  return claim;
+}
+
 /** Canonical JSON (sorted keys) hashed, so the same request always gets the same fingerprint. */
 export function requestHash(body: unknown): string {
   const canonical = (v: unknown): unknown =>

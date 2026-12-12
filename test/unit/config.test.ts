@@ -36,11 +36,6 @@ describe('loadConfig', () => {
     expect(issuesFor({ ...base, COOKIE_SECRET: 'short' }).join('\n')).toContain('COOKIE_SECRET');
   });
 
-  it('requires TURNSTILE_SECRET_KEY in production but not in development', () => {
-    expect(issuesFor({ ...base, NODE_ENV: 'production' }).join('\n')).toContain('TURNSTILE_SECRET_KEY');
-    expect(loadConfig(base).turnstileSecretKey).toBeUndefined();
-  });
-
   it('requires CORS_ORIGINS in production and defaults SSL on', () => {
     expect(issuesFor({ ...base, NODE_ENV: 'production' }).join('\n')).toContain('CORS_ORIGINS');
     const cfg = loadConfig({
@@ -70,6 +65,12 @@ describe('loadConfig', () => {
       FIREBASE_PROJECT_ID: 'p',
       FIREBASE_SERVICE_ACCOUNT_JSON: '{"project_id":"p"}',
     };
+
+    it('allows production startup without Turnstile so the catalog stays available', () => {
+      const cfg = loadConfig({ ...prod, PAYMENT_METHODS_CASH_ONLY: 'true', TURNSTILE_SECRET_KEY: '  ' });
+      expect(cfg.turnstileSecretKey).toBeUndefined();
+      expect(loadConfig(base).turnstileSecretKey).toBeUndefined();
+    });
 
     it('requires PayWay credentials in production', () => {
       const issues = issuesFor(prod).join('\n');

@@ -3,7 +3,7 @@ import type { Db } from '../db/client.js';
 import type { UserRole } from '../db/schema/index.js';
 import { AppError } from '../lib/errors.js';
 import { IdentityUnavailableError, InvalidTokenError, type IdentityProvider } from '../lib/identity.js';
-import { HUMAN_PASS_HEADER, type HumanPasses } from '../modules/auth/humanPass.js';
+import { HUMAN_PASS_HEADER, humanCheckUnavailable, type HumanCheck } from '../modules/auth/humanPass.js';
 import { upsertFromClaims, type BootstrapAdmins } from '../modules/users/repo.js';
 
 function bearerToken(header: string | undefined): string | null {
@@ -57,12 +57,18 @@ export function optionalAuth(identity: IdentityProvider): RequestHandler {
  * With Turnstile on, a new account needs a human pass (from POST /v1/auth/human) in the X-Human-Pass
  * header. Without it a bot could skip the check and sign up by calling Firebase directly.
  */
-function createGuard(passes: HumanPasses | null, req: Request): { canCreate?: () => boolean } {
-  return passes ? { canCreate: () => passes.redeem(req.get(HUMAN_PASS_HEADER)) } : {};
+function createGuard(passes: HumanCheck, req: Request): { canCreate?: () => boolean } {
+  if (!passes) return {};
+  return {
+    canCreate: () => {
+      if (passes === 'unavailable') throw humanCheckUnavailable();
+      return passes.redeem(req.get(HUMAN_PASS_HEADER));
+    },
+  };
 }
 
 /** Loads (creating on first use) the Postgres user for req.auth; rejects deleted accounts. */
-export function requireUser(db: Db, bootstrap: BootstrapAdmins, identity: IdentityProvider, passes: HumanPasses | null = null): RequestHandler {
+export function requireUser(db: Db, bootstrap: BootstrapAdmins, identity: IdentityProvider, passes: HumanCheck = null): RequestHandler {
   return async (req, _res, next) => {
     if (!req.auth) throw new AppError('unauthenticated', 401, 'Sign in required');
     const { user, created } = await upsertFromClaims(db, req.auth, bootstrap, createGuard(passes, req));
@@ -79,7 +85,7 @@ export function requireUser(db: Db, bootstrap: BootstrapAdmins, identity: Identi
 }
 
 /** For routes open to guests: when a valid token was sent, load the member like requireUser. */
-export function optionalUser(db: Db, bootstrap: BootstrapAdmins, passes: HumanPasses | null = null): RequestHandler {
+export function optionalUser(db: Db, bootstrap: BootstrapAdmins, passes: HumanCheck = null): RequestHandler {
   return async (req, _res, next) => {
     if (!req.auth) {
       next();

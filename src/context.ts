@@ -8,7 +8,7 @@ import type { PaymentProvider } from './modules/payments/provider.js';
 import type { ImageFetcher } from './modules/admin/remoteImage.js';
 import type { SmartSearch } from './modules/search/smartSearch.js';
 import type { Notifier } from './modules/notifications/notifier.js';
-import { HumanPasses } from './modules/auth/humanPass.js';
+import { HumanPasses, type HumanCheck } from './modules/auth/humanPass.js';
 import { optionalAuth, optionalUser, requireAuth, requireUser } from './middleware/auth.js';
 import { createRateLimitMiddleware, DEFAULT_RATE_LIMIT_WINDOW_MS, InMemoryRateLimitStore, type RateLimitStore } from './middleware/rateLimit.js';
 import type { BootstrapAdmins } from './modules/users/repo.js';
@@ -30,8 +30,8 @@ export interface AppContext {
   smartSearch: SmartSearch | null;
   /** fetch used for Cloudflare Turnstile checks (tests pass a stand-in). Defaults to the global fetch. */
   turnstileFetch?: typeof fetch;
-  /** Issues and redeems human passes; null when Turnstile is off (no TURNSTILE_SECRET_KEY). */
-  humanPasses: HumanPasses | null;
+  /** Issues and redeems human passes; null only for a local/test bypass. */
+  humanPasses: HumanCheck;
   /** requireAuth + requireUser: the route needs a signed-in, non-deleted user. */
   member: RequestHandler[];
   /** Guests allowed; with a valid token, req.auth and req.user are set (deleted accounts rejected). */
@@ -47,7 +47,9 @@ export function createContext(deps: Omit<AppContext, 'member' | 'guestOrMember' 
   const { routeLimits = true, rateLimitStore, ...rest } = deps;
   const store = rateLimitStore ?? new InMemoryRateLimitStore();
   // Its own key, so a pass can never be mistaken for another signed value (e.g. the bag cookie).
-  const humanPasses = rest.config.turnstileSecretKey ? new HumanPasses(`${rest.config.cookieSecret}:human-pass`) : null;
+  const humanPasses: HumanCheck = rest.config.turnstileSecretKey
+    ? new HumanPasses(`${rest.config.cookieSecret}:human-pass`)
+    : rest.config.nodeEnv === 'production' ? 'unavailable' : null;
   return {
     ...rest,
     humanPasses,

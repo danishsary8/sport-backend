@@ -28,6 +28,18 @@ const FONT_LABELS: Record<FontId, string> = { 'pro-condensed': 'Pro condensed', 
  */
 export const PUBLIC_CACHE = 'public, no-cache';
 
+// Share only concurrent public reads. Never retain a result after an edit or a failed query.
+export function shareCatalogRead<T>(read: (lang: Lang) => Promise<T>) {
+  const pending = new Map<Lang, Promise<T>>();
+  return (lang: Lang): Promise<T> => {
+    const current = pending.get(lang);
+    if (current) return current;
+    const result = read(lang).finally(() => pending.delete(lang));
+    pending.set(lang, result);
+    return result;
+  };
+}
+
 export function catalogRouter(ctx: AppContext): Router {
   const router = Router();
   const { db } = ctx.database;
@@ -100,8 +112,11 @@ export function catalogRouter(ctx: AppContext): Router {
     });
   });
 
+  const readMenu = shareCatalogRead(async (language) => menu(db, language, await safetyBuffer(db)));
+  const readHome = shareCatalogRead(async (language) => home(db, language, ctx.config.assetBaseUrl, await safetyBuffer(db)));
+
   router.get('/catalog/menu', validate({ query: langQuery }), async (req, res) => {
-    const result = await menu(db, lang(req.query), await safetyBuffer(db));
+    const result = await readMenu(lang(req.query));
     res.setHeader('Cache-Control', PUBLIC_CACHE);
     res.json(result);
   });
@@ -113,7 +128,7 @@ export function catalogRouter(ctx: AppContext): Router {
   });
 
   router.get('/catalog/home', validate({ query: langQuery }), async (req, res) => {
-    const sections = await home(db, lang(req.query), ctx.config.assetBaseUrl, await safetyBuffer(db));
+    const sections = await readHome(lang(req.query));
     res.setHeader('Cache-Control', PUBLIC_CACHE);
     res.json({ sections });
   });

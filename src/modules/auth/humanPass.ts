@@ -1,9 +1,18 @@
+import { AppError } from '../../lib/errors.js';
 import { randomBytes } from 'node:crypto';
 import { sign, verify } from '../../lib/signedCookie.js';
 
 /** The header a browser sends its pass in, on the request that creates the account. */
 export const HUMAN_PASS_HEADER = 'x-human-pass';
 export const HUMAN_PASS_TTL_MS = 10 * 60_000;
+
+// Only local/test environments may skip verification. Missing production credentials
+// must never allow a new account, even with a pass from a previous deployment.
+export type HumanCheck = HumanPasses | 'unavailable' | null;
+
+export function humanCheckUnavailable(): AppError {
+  return new AppError('human_check_unavailable', 503, 'Account verification is temporarily unavailable.');
+}
 
 const PASS = /^hp1\.([A-Za-z0-9_-]{22})\.(\d{1,15})$/;
 

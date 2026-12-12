@@ -46,6 +46,10 @@ export function createDb(
   });
   // An idle client dying (DB restart, network blip) must never crash the process.
   pool.on('error', onPoolError);
+  // pg-pool removes its idle error listener during checkout. A disconnect between
+  // queries (e.g. while the sweeper holds its lock) would otherwise crash Node.
+  pool.on('acquire', (client) => client.on('error', onPoolError));
+  pool.on('release', (_err, client) => client.off('error', onPoolError));
 
   return {
     db: drizzle(pool, { schema }),

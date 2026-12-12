@@ -53,3 +53,17 @@ describe('pool recovery', () => {
     await small.close();
   }, 10_000);
 });
+
+it('handles a dropped connection while a background job holds a pool client', async () => {
+  const errors: Error[] = [];
+  const db = createDb({ databaseUrl: TEST_DATABASE_URL, databaseSsl: false }, (e) => errors.push(e));
+  const client = await db.pool.connect();
+  const disconnect = new Error('connection terminated');
+  try {
+    client.emit('error', disconnect);
+    expect(errors).toEqual([disconnect]);
+  } finally {
+    client.release(true);
+    await db.close();
+  }
+});

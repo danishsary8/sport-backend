@@ -29,6 +29,9 @@ export interface RunningServer {
 export async function start(env: NodeJS.ProcessEnv = process.env, hooks: { onDatabase?: (d: Database) => void } = {}): Promise<RunningServer> {
   const config = loadConfig(env);
   const logger = createLogger(config);
+  if (config.nodeEnv === 'production' && !config.turnstileSecretKey) {
+    logger.error('TURNSTILE_SECRET_KEY is missing. Account verification and new registrations are unavailable.');
+  }
   const database = createDb(config, (err) => logger.error({ err }, 'Postgres pool error'));
   hooks.onDatabase?.(database);
   let identity = createUnconfiguredIdentity();

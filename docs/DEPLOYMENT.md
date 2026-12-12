@@ -25,7 +25,7 @@ Every variable is validated at start-up. The server refuses to start, and lists 
 | `LOG_LEVEL` | optional (`info`) | `debug` adds detail; logs never contain phones, emails, addresses or tokens. |
 | `FIREBASE_PROJECT_ID` | **required** | The Firebase project id. |
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | **required** | The service-account key JSON, on one line (needed to check revoked tokens and delete accounts). |
-| `TURNSTILE_SECRET_KEY` | **required** | Cloudflare Turnstile secret key for the sign-in bot check (Cloudflare → Turnstile → your widget). Pair it with `VITE_TURNSTILE_SITE_KEY` in the shop. A new account is created only with the one-time pass that a passed check returns, so bots can't sign up by calling Firebase directly. |
+| `TURNSTILE_SECRET_KEY` | **required for sign-up** | Cloudflare Turnstile secret key for the sign-in bot check (Cloudflare → Turnstile → your widget). Pair it with `VITE_TURNSTILE_SITE_KEY` in the shop. A new account is created only with the one-time pass that a passed check returns, so bots can't sign up by calling Firebase directly. |
 | `BOOTSTRAP_ADMIN_PHONES` / `BOOTSTRAP_ADMIN_EMAILS` | recommended | People who become admin when they sign in (your own number). |
 | `ASSET_BASE_URL` | recommended | Where product photos live, e.g. `https://cdn.sportcastle.com.kh/` (default `/assets/`, served by the shop). |
 | `PAYWAY_MERCHANT_ID`, `PAYWAY_API_KEY` | **required** (unless cash only) | From ABA. |
@@ -116,3 +116,12 @@ gcloud run deploy sport-api --image=REGION-docker.pkg.dev/PROJECT/repo/sport-bac
 - **Logs:** phones are masked (`***678`), and order tokens, cookies and authorization headers are redacted.
 - **Webhooks:** the PayWay webhook is never trusted on its own. Every payment is confirmed with PayWay's signed check API. It is limited to 60 calls a minute per address, and its records are kept for 90 days.
 - **Development payment pages:** when PayWay keys are missing and `NODE_ENV` isn't `production`, `/v1/dev/payments/*` lets anyone approve a test payment. A public staging server must run with `NODE_ENV=production` and sandbox PayWay keys, never with the fake provider.
+
+### If Render restarts after a deploy
+
+Check the most recent instance logs, including after a successful deploy. Render does not populate
+`sync: false` secrets. If `TURNSTILE_SECRET_KEY` is missing, set the secret in the API service's
+Environment and redeploy. Only the matching public site key belongs in the storefront.
+Without the secret, production keeps serving the catalog but returns 503 for human checks and
+new accounts. This can also block the storefront sign-in form for returning customers.
+Verify `/ready` returns HTTP 200 with `{"status":"ready"}`, then test sign-in separately.

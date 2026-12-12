@@ -38,3 +38,9 @@ export interface CartView {
   notices: string[];
 }
 
+/** Plain and printed lines draw from the same variant inventory. */
+export function quantitiesByVariant(lines: { variantId: string; qty: number }[]): Map<string, number> {
+  const totals = new Map<string, number>();
+  for (const line of lines) totals.set(line.variantId, (totals.get(line.variantId) ?? 0) + line.qty);
+  return totals;
+}

@@ -127,3 +127,14 @@ describe('lowering quantities in an over-full bag', () => {
     expect(res.status).toBe(200);
   });
 });
+
+it('caps a printed guest line against stock already claimed by the plain member line', async () => {
+  const guest = await request(ctx.app).post('/v1/cart/items').send({
+    variantId: v.jersey, qty: 3, customPrint: { name: 'dara', number: 10, patch: 'cpl' },
+  }).expect(200);
+  await setProductStock(database, JERSEY, 2, 'M');
+  const cookie = String(guest.headers['set-cookie']).split(';')[0]!;
+  const res = await request(ctx.app).post('/v1/auth/session').set(bearer(member)).set('Cookie', cookie).expect(200);
+  expect(res.body.cartMerged).toEqual({ mergedLines: 1, cappedLines: 1 });
+  expect(qtyOf(await memberCart(), JERSEY)).toBe(3);
+});

@@ -36,21 +36,27 @@ async function ensureCart(tx: Tx, owner: CartOwner): Promise<{ cart: CartRow; ne
   return { cart: cart!, newToken: token };
 }
 
-async function assertLimits(tx: Tx, cartId: string, changes: { replacing: string[]; newLine: boolean; qty: number }): Promise<void> {
+async function assertLimits(tx: Tx, cartId: string, info: VariantInfo, changes: { replacing: string[]; newLine: boolean; qty: number }): Promise<void> {
   if (changes.qty > CART_LIMITS.maxQty) {
     throw new AppError('cart_limit', 409, `You can add up to ${CART_LIMITS.maxQty} of one item`);
   }
-  const lines = await tx.select({ id: cartItems.id, qty: cartItems.qty }).from(cartItems).where(eq(cartItems.cartId, cartId));
+  const lines = await tx.select({ id: cartItems.id, qty: cartItems.qty, variantId: cartItems.variantId }).from(cartItems).where(eq(cartItems.cartId, cartId));
   if (changes.newLine && lines.length >= CART_LIMITS.maxLines) {
     throw new AppError('cart_limit', 409, `Your bag can hold up to ${CART_LIMITS.maxLines} different items`);
   }
-  const otherUnits = lines.filter((l) => !changes.replacing.includes(l.id)).reduce((s, l) => s + l.qty, 0);
+  const remaining = lines.filter((l) => !changes.replacing.includes(l.id));
+  const otherUnits = remaining.reduce((s, l) => s + l.qty, 0);
   const currentUnits = lines.reduce((s, l) => s + l.qty, 0);
   const newUnits = otherUnits + changes.qty;
   // Only block changes that grow the bag past the limit; lowering a quantity is always allowed.
   if (newUnits > CART_LIMITS.maxUnits && newUnits > currentUnits) {
     throw new AppError('cart_limit', 409, `Your bag can hold up to ${CART_LIMITS.maxUnits} items in total`);
   }
+  // Different prints of one size share the same physical stock.
+  const variantTotal = (rows: typeof lines) => rows.reduce((sum, l) => sum + (l.variantId === info.variant_id ? l.qty : 0), 0);
+  const requested = changes.qty + variantTotal(remaining);
+  // Allow the stepper to reduce an overstocked line one unit at a time.
+  if (requested >= variantTotal(lines)) assertAvailable(info, requested);
 }
 
 function assertAvailable(info: VariantInfo, qty: number): void {
@@ -86,8 +92,7 @@ export async function addItem(
       .from(cartItems)
       .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.variantId, input.variantId), eq(cartItems.printKey, key)));
     const qty = (existing?.qty ?? 0) + input.qty;
-    await assertLimits(tx, cart.id, { replacing: existing ? [existing.id] : [], newLine: !existing, qty });
-    assertAvailable(info, qty);
+    await assertLimits(tx, cart.id, info, { replacing: existing ? [existing.id] : [], newLine: !existing, qty });
     if (existing) {
       await tx.update(cartItems).set({ qty }).where(eq(cartItems.id, existing.id));
     } else {
@@ -128,8 +133,7 @@ export async function updateItem(db: Db, owner: CartOwner, itemId: string, patch
             .from(cartItems)
             .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.variantId, targetVariant), eq(cartItems.printKey, line.printKey)));
     const finalQty = qty + (merge?.qty ?? 0);
-    await assertLimits(tx, cart.id, { replacing: merge ? [line.id, merge.id] : [line.id], newLine: false, qty: finalQty });
-    assertAvailable(info, finalQty);
+    await assertLimits(tx, cart.id, info, { replacing: merge ? [line.id, merge.id] : [line.id], newLine: false, qty: finalQty });
     if (merge) {
       await tx.update(cartItems).set({ qty: finalQty }).where(eq(cartItems.id, merge.id));
       await tx.delete(cartItems).where(eq(cartItems.id, line.id));

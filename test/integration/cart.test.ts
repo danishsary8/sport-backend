@@ -196,6 +196,10 @@ describe('changes after adding', () => {
     expect(cart.lines[0]).toMatchObject({ qty: 3, maxQty: 1, problem: 'exceeds_stock' });
     expect(cart.pricing.totalCents).toBeGreaterThan(0);
     expect(cart.checkoutReady).toBe(false);
+    const path = '/v1/cart/items/' + cart.lines[0].id;
+    const reduced = await agent.patch(path).send({ qty: 2 }).expect(200);
+    expect(reduced.body.cart.checkoutReady).toBe(false);
+    await agent.patch(path).send({ qty: 1 }).expect(200);
   });
 });
 
@@ -206,4 +210,20 @@ describe('expired sign-in on bag actions', () => {
     expect(res.body.error.code).toBe('invalid_token');
     expect(res.headers['set-cookie']).toBeUndefined();
   });
+});
+
+it('shares variant stock across plain and printed lines on add, update and repricing', async () => {
+  const agent = request.agent(ctx.app);
+  await setProductStock(database, JERSEY, 2, 'M'); // three sellable
+  const plain = await agent.post('/v1/cart/items').send({ variantId: v.jerseyM, qty: 2 }).expect(200);
+  const printed = { variantId: v.jerseyM, customPrint: PRINT };
+  await agent.post('/v1/cart/items').send({ ...printed, qty: 2 }).expect(409);
+  await agent.post('/v1/cart/items').send({ ...printed, qty: 1 }).expect(200);
+  const path = '/v1/cart/items/' + plain.body.cart.lines[0].id;
+  await agent.patch(path).send({ qty: 3 }).expect(409);
+  await q("update stock set on_hand = 1 where variant_id = $1 and branch_id = 'sonthormuk'", [v.jerseyM]);
+  const { body } = await agent.get('/v1/cart').expect(200);
+  expect(body.cart.checkoutReady).toBe(false);
+  expect(body.cart.lines.map((l: Line) => l.problem)).toContain('exceeds_stock');
+  await agent.patch(path).send({ qty: 1 }).expect(200);
 });

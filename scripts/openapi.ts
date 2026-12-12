@@ -60,6 +60,8 @@ const ROUTES: Route[] = [
   { method: 'delete', path: '/v1/cart/items/{id}', summary: 'Remove a bag line', auth: 'guest-or-member', response: commerce.cartResponse },
   { method: 'delete', path: '/v1/cart/promo', summary: 'Remove the promo code', auth: 'guest-or-member', response: commerce.cartResponse },
   { method: 'put', path: '/v1/cart/promo', summary: 'Enter a promo code', auth: 'guest-or-member', body: z.object({ code: z.string().min(1).max(40) }), response: commerce.cartResponse },
+  { method: 'post', path: '/v1/checkout/recover', summary: 'Recover a committed checkout for the same shopper', auth: 'guest-or-member', headers: [idemHeader],
+    response: z.union([z.object({ status: z.enum(['missing', 'processing']) }), z.object({ status: z.literal('placed'), number: z.string(), orderAccessToken: z.string().nullable() })]) },
   { method: 'post', path: '/v1/checkout/quote', summary: 'Totals, delivery options, pickup stores and payment methods', auth: 'guest-or-member', body: quoteSchema, response: commerce.quote },
   { method: 'post', path: '/v1/orders', summary: 'Place the order and start payment', auth: 'guest-or-member', body: placeOrderSchema, response: commerce.placedOrder, status: 201, headers: [idemHeader] },
   { method: 'get', path: '/v1/orders/{number}', summary: 'Order with timeline and the latest payment', auth: 'order-owner', response: commerce.orderResponse, headers: [orderToken] },

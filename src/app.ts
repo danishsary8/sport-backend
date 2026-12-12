@@ -130,7 +130,7 @@ export function createApp(deps: AppDeps): express.Express {
   );
 
   // Probes sit outside /v1 so they are never rate limited.
-  app.use(healthRouter(deps.db));
+  app.use(healthRouter(deps.db, config.nodeEnv !== 'production' || !!config.turnstileSecretKey));
 
   const v1 = Router();
   const unlimited = Router();

@@ -123,5 +123,6 @@ Check the most recent instance logs, including after a successful deploy. Render
 `sync: false` secrets. If `TURNSTILE_SECRET_KEY` is missing, set the secret in the API service's
 Environment and redeploy. Only the matching public site key belongs in the storefront.
 Without the secret, production keeps serving the catalog but returns 503 for human checks and
-new accounts. This can also block the storefront sign-in form for returning customers.
+new accounts. Use a separate monitor on `/health/signup` to check the Turnstile configuration.
+The Round 6 storefront lets returning email and Google users sign in when this setting is missing.
 Verify `/ready` returns HTTP 200 with `{"status":"ready"}`, then test sign-in separately.

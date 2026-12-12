@@ -313,3 +313,16 @@ describe('POST /v1/orders — member', () => {
     await request(ctx.app).post('/v1/orders').set(bearer(thief)).set(idem()).send(body).expect(404);
   });
 });
+
+it('recovers a committed guest order only for the original bag without another purchase', async () => {
+  const agent = await guestWithBag([{ variantId: v.jerseyM, qty: 1 }]);
+  const headers = idem();
+  const placed = await agent.post('/v1/orders').set(headers).send(guestOrder(address)).expect(201);
+  const path = '/v1/checkout/recover';
+  await agent.post(path).set(headers).expect(200, {
+    status: 'placed', number: placed.body.order.number, orderAccessToken: placed.body.orderAccessToken,
+  });
+  await request(ctx.app).post(path).set(headers).expect(200, { status: 'missing' });
+  await agent.post(path).set(idem()).expect(200, { status: 'missing' });
+  expect((await q('select count(*)::int as n from orders')).rows[0].n).toBe(1);
+});

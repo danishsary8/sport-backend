@@ -93,6 +93,8 @@ it('keeps the shop available but blocks all signup paths if production loses its
   const pass = await getPass(configured);
   const a = app({ turnstile: false, production: true });
   await request(a).get('/ready').expect(200);
+  await request(a).get('/health/signup').expect(503);
+  await request(configured).get('/health/signup').expect(200);
   await request(a).get('/v1/catalog/menu').expect(200);
   await request(a).post('/v1/auth/session').set(existing).expect(200);
   await request(a).post('/v1/auth/human').send({ token: 'widget-token' }).expect(503);

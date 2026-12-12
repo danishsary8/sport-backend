@@ -2,7 +2,7 @@ import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import type { AppContext } from '../../context.js';
-import { branches, shippingMethods, shippingRates } from '../../db/schema/index.js';
+import { branches, idempotencyKeys, shippingMethods, shippingRates } from '../../db/schema/index.js';
 import { validate } from '../../middleware/validate.js';
 import { allowsPickup } from '../branches/pickup.js';
 import { cartOwner } from '../cart/owner.js';
@@ -13,7 +13,7 @@ import { availablePaymentMethods, paymentMethodsEnabled } from '../settings/paym
 import { pricedCheckout } from './pricing.js';
 import { requestHash, withIdempotency } from './idempotency.js';
 import { placeOrderSchema, type PlaceOrderInput } from './orderInput.js';
-import { placeOrder } from './placeOrder.js';
+import { placeOrder, type PlacedOrder } from './placeOrder.js';
 import { AppError } from '../../lib/errors.js';
 import { resolveClientIp } from '../../middleware/rateLimit.js';
 
@@ -84,6 +84,22 @@ export function checkoutRouter(ctx: AppContext): Router {
       pickupBranches,
       paymentMethods: pilotFulfillmentUnavailable ? [] : availablePaymentMethods(await paymentMethodsEnabled(db, ctx.config.paymentsCashOnly, ctx.payments.methods), input.fulfillment),
     });
+  });
+
+  // Look up a lost checkout response without replaying a purchase or storing the address in the browser.
+  router.post('/checkout/recover', ctx.routeLimit('checkout-recover', 20), ...ctx.guestOrMember, validate({ body: z.strictObject({}).default({}) }), async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const owner = cartOwner(req, ctx.config);
+    const scope = owner.kind === 'member' ? `user:${owner.userId}` : owner.token ? `guest:${owner.token}` : null;
+    const key = req.get('idempotency-key')?.trim();
+    if (!key || key.length > 64) throw new AppError('idempotency_key_required', 400, 'Missing order key');
+    const [claim] = scope ? await db.select({ response: idempotencyKeys.response }).from(idempotencyKeys)
+      .where(and(eq(idempotencyKeys.scope, scope), eq(idempotencyKeys.key, key),
+        sql`${idempotencyKeys.createdAt} > now() - interval '24 hours'`)) : [];
+    if (!claim) return void res.json({ status: 'missing' });
+    if (!claim.response) return void res.json({ status: 'processing' });
+    const { order, orderAccessToken } = claim.response as PlacedOrder;
+    res.json({ status: 'placed', number: order.number, orderAccessToken });
   });
 
   router.post('/orders', ctx.routeLimit('orders', 10), ...ctx.guestOrMember, ctx.routeLimit('orders-member', 5, 'user'), validate({ body: placeOrderSchema }), async (req, res) => {

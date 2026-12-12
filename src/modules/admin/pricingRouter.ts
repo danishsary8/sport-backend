@@ -131,7 +131,10 @@ export function adminPricingRouter(ctx: AppContext): Router {
     const { etaEn, etaKm, ...fees } = req.body as z.infer<typeof ratePut>;
     const [current] = await db.select().from(shippingRates).where(eq(shippingRates.id, id));
     if (!current) throw new AppError('not_found', 404, 'Rate not found');
-    const eta = etaEn || etaKm ? { en: etaEn ?? current.etaI18n?.en ?? '', ...(etaKm ? { km: etaKm } : {}) } : current.etaI18n;
+    // Keep the Khmer time unless one is sent or the English time really changed (then the old one no longer matches).
+    const en = etaEn ?? current.etaI18n?.en ?? '';
+    const km = etaKm ?? (en === current.etaI18n?.en ? current.etaI18n?.km : undefined);
+    const eta = etaEn || etaKm ? { en, ...(km ? { km } : {}) } : current.etaI18n;
     const [rate] = await db
       .update(shippingRates)
       .set({ ...fees, etaI18n: eta, needsReview: false })

@@ -24,6 +24,15 @@ beforeAll(async () => {
 afterAll(closeTestDb);
 
 describe('filters', () => {
+  it('translates Khmer filters without changing selection values, counts or order', async () => {
+    const en = await buildFacets(database.db, {}, 'en', 1);
+    const km = await buildFacets(database.db, {}, 'km', 1);
+    const values = (result: typeof en) => result.facets.map(f => [f.key, f.options?.map(o => [o.value, o.count, o.selected])]);
+    expect(values(km)).toEqual(values(en));
+    expect(km.facets.find(f => f.key === 'price')?.label).toBe('តម្លៃ');
+    expect(km.facets.find(f => f.key === 'inStockOnly')?.options?.[0]?.label).toBe('មានក្នុងស្តុក');
+  });
+
   const fixture = JSON.parse(readFileSync(new URL('../fixtures/facets.json', import.meta.url), 'utf8')) as Record<string, { total: number; facets: { key: string }[] }>;
 
   for (const [name, filters] of Object.entries(FACET_CASES)) {

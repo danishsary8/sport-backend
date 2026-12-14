@@ -1,8 +1,24 @@
 import { sql } from 'drizzle-orm';
 import { bySeasonDesc, CONTINENTS, seasonLabel } from './derived.js';
 import type { Db } from '../../db/client.js';
-import { pick, type Lang } from './i18n.js';
+import { shopLabel, type Lang } from './i18n.js';
 import { aggregatesCte, DISCOUNT_BANDS, filterConditions, type CatalogFilters, type FilterKey } from './listing.js';
+
+const khmerFilterLabels = new Map([
+  ['Category', 'ប្រភេទទំនិញ'], ['Brand', 'ម៉ាក'], ['Size', 'ទំហំ'], ['Colour', 'ពណ៌'],
+  ['League', 'លីគ'], ['Surface', 'ប្រភេទទីលាន'], ['Kit', 'ប្រភេទឈុត'], ['Type', 'ប្រភេទ'],
+  ['Season', 'រដូវកាល'], ['Continent', 'ទ្វីប'], ['Highlights', 'ជម្រើសពិសេស'],
+  ['Price', 'តម្លៃ'], ['Discount', 'ការបញ្ចុះតម្លៃ'], ['Availability', 'ស្ថានភាពស្តុក'],
+  ['In stock', 'មានក្នុងស្តុក'], ['New in', 'ទើបមកដល់'], ['Best sellers', 'លក់ដាច់ជាងគេ'],
+  ['Limited edition', 'ផលិតមានកំណត់'], ['Signature edition', 'ស៊េរីពិសេស'],
+  ['Retro', 'បែបបុរាណ'], ['On sale', 'កំពុងបញ្ចុះតម្លៃ'],
+  ['Europe', 'អឺរ៉ុប'], ['Asia', 'អាស៊ី'], ['Africa', 'អាហ្វ្រិក'], ['Oceania', 'អូសេអានី'],
+  ['South America', 'អាមេរិកខាងត្បូង'], ['North & Central America', 'អាមេរិកខាងជើង និងកណ្តាល'],
+  ['Home', 'ឈុតក្នុងដី'], ['Away', 'ឈុតក្រៅដី'], ['Third', 'ឈុតទីបី'],
+  ['Black', 'ខ្មៅ'], ['White', 'ស'], ['Red', 'ក្រហម'], ['Blue', 'ខៀវ'], ['Green', 'បៃតង'],
+  ['Yellow', 'លឿង'], ['Pink', 'ផ្កាឈូក'], ['Orange', 'ទឹកក្រូច'], ['Purple', 'ស្វាយ'],
+  ['Grey', 'ប្រផេះ'], ['Gray', 'ប្រផេះ'], ['Gold', 'ទឹកមាស'], ['Silver', 'ទឹកប្រាក់'],
+]);
 
 export interface FacetOption {
   value: string;
@@ -187,7 +203,7 @@ export async function buildFacets(db: Db, f: CatalogFilters, lang: Lang, buffer:
       label: 'Category',
       type: 'radio',
       options: categoryRows.rows
-        .map((c) => ({ value: c.slug, label: pick(c.name, lang) ?? c.slug, count: rows.filter((r) => r.category_slug === c.slug && matches(r, f, 'category')).length, selected: c.slug === f.category }))
+        .map((c) => ({ value: c.slug, label: shopLabel(c.name, lang) ?? c.slug, count: rows.filter((r) => r.category_slug === c.slug && matches(r, f, 'category')).length, selected: c.slug === f.category }))
         .filter((o) => o.count > 0 || o.selected),
     },
     checkbox('brand', 'Brand', countBy(rows, f, 'brand', (r) => [{ value: r.brand_slug, label: r.brand_name }]), f.brand),
@@ -235,7 +251,7 @@ export async function buildFacets(db: Db, f: CatalogFilters, lang: Lang, buffer:
       type: 'radio',
       options: Object.entries(DISCOUNT_BANDS).map(([value, pct]) => ({
         value,
-        label: `${pct}% off or more`,
+        label: lang === 'km' ? `បញ្ចុះចាប់ពី ${pct}% ឡើងទៅ` : `${pct}% off or more`,
         count: discounts.filter((d) => d >= pct).length,
         selected: f.discount === value,
       })),
@@ -248,6 +264,16 @@ export async function buildFacets(db: Db, f: CatalogFilters, lang: Lang, buffer:
     },
   ];
   const facets = all.filter((facet) => facet.type !== 'checkbox' || (facet.options?.length ?? 0) > 0);
+  if (lang === 'km') {
+    for (const facet of facets) {
+      facet.label = khmerFilterLabels.get(facet.label) ?? facet.label;
+      if (['tag', 'continent', 'color', 'kitType', 'inStockOnly'].includes(facet.key)) {
+        for (const option of facet.options ?? []) {
+          option.label = khmerFilterLabels.get(option.label) ?? option.label;
+        }
+      }
+    }
+  }
   return { total: rows.filter((r) => matches(r, f)).length, facets };
 }
 

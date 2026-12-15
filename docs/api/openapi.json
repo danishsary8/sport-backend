@@ -10272,6 +10272,9 @@
                             "refunded"
                           ]
                         },
+                        "paymentUnderReview": {
+                          "type": "boolean"
+                        },
                         "paymentMethod": {
                           "type": "string",
                           "enum": [
@@ -11095,6 +11098,9 @@
                             "refunded"
                           ]
                         },
+                        "paymentUnderReview": {
+                          "type": "boolean"
+                        },
                         "paymentMethod": {
                           "type": "string",
                           "enum": [
@@ -11898,6 +11904,9 @@
                         "refunded"
                       ]
                     },
+                    "paymentUnderReview": {
+                      "type": "boolean"
+                    },
                     "latestPayment": {
                       "anyOf": [
                         {
@@ -12432,6 +12441,9 @@
                             "paid",
                             "refunded"
                           ]
+                        },
+                        "paymentUnderReview": {
+                          "type": "boolean"
                         },
                         "paymentMethod": {
                           "type": "string",
@@ -13242,6 +13254,9 @@
                             "refunded"
                           ]
                         },
+                        "paymentUnderReview": {
+                          "type": "boolean"
+                        },
                         "paymentMethod": {
                           "type": "string",
                           "enum": [
@@ -14029,6 +14044,9 @@
                             "paid",
                             "refunded"
                           ]
+                        },
+                        "paymentUnderReview": {
+                          "type": "boolean"
                         },
                         "paymentMethod": {
                           "type": "string",

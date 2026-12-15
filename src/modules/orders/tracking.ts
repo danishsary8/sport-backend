@@ -28,7 +28,7 @@ export function maskedAddress(a: ShipAddressSnapshot | null): MaskedAddress | nu
 }
 
 function resumable(order: OrderRow, now: Date): boolean {
-  if (order.paymentStatus !== 'unpaid') return false;
+  if (order.needsRefund || order.paymentStatus !== 'unpaid') return false;
   if (order.status === 'awaiting_pickup_payment') return true;
   return order.status === 'pending_payment' && (!order.reservedUntil || order.reservedUntil > now);
 }

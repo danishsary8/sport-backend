@@ -30,3 +30,29 @@ describe('GET /v1/search', () => {
     await request(ctx.app).get('/v1/search').expect(400);
   });
 });
+
+describe('Khmer catalog discovery', () => {
+  it('combines category and brand in either language and order', async () => {
+    const search = (q: string) => request(ctx.app).get('/v1/search').query({ q }).expect(200);
+    const km = await search('ស្បែកជើងបាល់ទាត់ ណៃគី');
+    const en = await search('Nike boots');
+    expect(km.body.products.length).toBeGreaterThan(0);
+    expect(km.body.products).toEqual(en.body.products);
+    expect((await search('ស្បែកជើង\u200bណៃគី')).body.products).toEqual(en.body.products);
+    for (const p of km.body.products) {
+      expect(p.category).toBe('boots');
+      expect(p.brand.slug).toBe('nike');
+    }
+    const suggested = await request(ctx.app).get('/v1/search/suggest').query({ q: 'Nike ស្បែកជើង' }).expect(200);
+    expect(suggested.body.products.length).toBeGreaterThan(0);
+    for (const p of suggested.body.products) expect(p.slug).toContain('nike');
+  });
+
+  it('recognizes Khmer model numbers and ignores invisible separators', async () => {
+    const query = (q: string) => request(ctx.app).get('/v1/search/suggest').query({ q }).expect(200);
+    const f50 = await query('F50');
+    expect(f50.body.products.length).toBeGreaterThan(0);
+    expect((await query('F\u200b៥០')).body).toEqual(f50.body);
+    expect((await query('\u200b\u200b')).body.products).toEqual([]);
+  });
+});

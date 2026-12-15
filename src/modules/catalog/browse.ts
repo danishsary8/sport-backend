@@ -3,13 +3,14 @@ import { sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { AppError } from '../../lib/errors.js';
 import { pick, shopLabel, type Lang } from './i18n.js';
-import { aggregatesCte, catalogQuerySchema, escapeLike, listProducts, resolveFilters } from './listing.js';
+import { aggregatesCte, catalogQuerySchema, escapeLike, searchCondition, listProducts, resolveFilters } from './listing.js';
 import { assetUrl, toCard } from './view.js';
 
 type I18nValue = { en: string; km?: string };
 
 export async function suggest(db: Db, q: string, lang: Lang, assetBase: string, buffer: number) {
   const needle = searchNeedle(q);
+  if (!needle) return { products: [], brands: [], categories: [] };
   const pattern = `%${escapeLike(needle)}%`;
   const cte = aggregatesCte(buffer);
   const [products, brands, categories] = await Promise.all([
@@ -18,7 +19,7 @@ export async function suggest(db: Db, q: string, lang: Lang, assetBase: string, 
       select base.slug, base.name_i18n, base.price,
         (select pi.path from product_images pi where pi.product_id = base.id order by pi.sort, pi.id limit 1) as path
       from base
-      where base.search_text like ${pattern} or word_similarity(${needle}, base.search_text) >= 0.5
+      where ${searchCondition(q)}
       order by (base.search_text like ${pattern}) desc, word_similarity(${needle}, base.search_text) desc,
         coalesce((base.flags->>'bestSeller')::boolean, false) desc, base.slug
       limit 6`),

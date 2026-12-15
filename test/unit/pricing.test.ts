@@ -254,3 +254,18 @@ describe('review fixes', () => {
     }
   });
 });
+
+it('localizes customer savings messages without changing the quote', () => {
+  const input: PricingInput = {
+    lines: [line('jerseys', 900, 3)],
+    tier: null,
+    promo: { promotion: PPFREE, enteredCode: PPFREE.code },
+    delivery: COURIER,
+    rules,
+  };
+  const english = priceCart(input);
+  const khmer = priceCart(input, 'km');
+  expect(khmer.messages.join(' ')).toContain('ទិញអាវថែម');
+  expect(khmer.promo.message).toContain('ភ្នំពេញ');
+  expect({ ...khmer, messages: english.messages, promo: { ...khmer.promo, message: english.promo.message } }).toEqual(english);
+});

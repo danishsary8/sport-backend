@@ -37,13 +37,14 @@ export async function findPromotion(
   db: Exec,
   rawCode: string,
   now: Date,
+  lang: 'en' | 'km' = 'en',
 ): Promise<{ promotion: PromotionInput; promotionId: string } | { rejectedMessage: string }> {
   const code = rawCode.trim().toUpperCase();
   const [p] = await db.select().from(promotions).where(eq(promotions.code, code));
-  if (!p) return { rejectedMessage: "We don't recognise that code" };
-  if (!p.active || (p.endsAt && p.endsAt <= now)) return { rejectedMessage: 'That code has expired' };
-  if (p.startsAt && p.startsAt > now) return { rejectedMessage: "That code isn't active yet" };
-  if (p.maxUses !== null && p.usedCount >= p.maxUses) return { rejectedMessage: 'That code has been fully used' };
+  if (!p) return { rejectedMessage: lang === 'km' ? 'រកមិនឃើញលេខកូដនេះទេ' : "We don't recognise that code" };
+  if (!p.active || (p.endsAt && p.endsAt <= now)) return { rejectedMessage: lang === 'km' ? 'លេខកូដនេះផុតកំណត់ហើយ' : 'That code has expired' };
+  if (p.startsAt && p.startsAt > now) return { rejectedMessage: lang === 'km' ? 'លេខកូដនេះមិនទាន់អាចប្រើបានទេ' : "That code isn't active yet" };
+  if (p.maxUses !== null && p.usedCount >= p.maxUses) return { rejectedMessage: lang === 'km' ? 'លេខកូដនេះត្រូវបានប្រើគ្រប់ចំនួនកំណត់ហើយ' : 'That code has been fully used' };
   return {
     promotionId: p.id,
     promotion: { code: p.code, name: p.name, type: p.type, value: p.value, minSubtotalCents: p.minSubtotalCents, scope: p.scope },

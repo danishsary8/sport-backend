@@ -54,3 +54,14 @@ describe('GET /v1/branches', () => {
     expect(res.headers['cache-control']).toBe('public, max-age=300');
   });
 });
+
+it('localizes branch labels without changing map or pickup data', async () => {
+  const { app } = memberApp(database);
+  const en = await request(app).get('/v1/branches').expect(200);
+  const km = await request(app).get('/v1/branches?lang=km').expect(200);
+  expect(km.body.branches[0].shortName).toBe('សន្ធរម៉ុក');
+  expect(en.body.branches[0].shortName).toBe('Sonthormuk');
+  for (const [i, branch] of en.body.branches.entries()) {
+    expect(km.body.branches[i]).toMatchObject({ id: branch.id, address: branch.address, pickupEnabled: branch.pickupEnabled });
+  }
+});

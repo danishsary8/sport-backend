@@ -2,7 +2,7 @@ import { searchNeedle } from './searchText.js';
 import { sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { AppError } from '../../lib/errors.js';
-import { pick, type Lang } from './i18n.js';
+import { pick, shopLabel, type Lang } from './i18n.js';
 import { aggregatesCte, catalogQuerySchema, escapeLike, listProducts, resolveFilters } from './listing.js';
 import { assetUrl, toCard } from './view.js';
 
@@ -40,7 +40,7 @@ export async function suggest(db: Db, q: string, lang: Lang, assetBase: string, 
       priceCents: p.price,
     })),
     brands: brands.rows,
-    categories: categories.rows.map((c) => ({ slug: c.slug, name: pick(c.name_i18n, lang) })),
+    categories: categories.rows.map((c) => ({ slug: c.slug, name: shopLabel(c.name_i18n, lang) })),
   };
 }
 
@@ -58,9 +58,9 @@ export async function menu(db: Db, lang: Lang, buffer: number) {
     db.execute<{ slug: string; name_i18n: I18nValue }>(sql`select slug, name_i18n from collections where active order by sort, slug`),
   ]);
   return {
-    categories: categories.rows.map((c) => ({ slug: c.slug, name: pick(c.name_i18n, lang), productCount: c.n })),
+    categories: categories.rows.map((c) => ({ slug: c.slug, name: shopLabel(c.name_i18n, lang), productCount: c.n })),
     brands: brands.rows.map((b) => ({ slug: b.slug, name: b.name, productCount: b.n })),
-    collections: collections.rows.map((c) => ({ slug: c.slug, name: pick(c.name_i18n, lang) })),
+    collections: collections.rows.map((c) => ({ slug: c.slug, name: shopLabel(c.name_i18n, lang) })),
   };
 }
 
@@ -70,7 +70,7 @@ export async function collectionInfo(db: Db, slug: string, lang: Lang) {
   );
   const c = r.rows[0];
   if (!c) throw new AppError('not_found', 404, 'Collection not found');
-  return { slug: c.slug, name: pick(c.name_i18n, lang), description: pick(c.description_i18n, lang) };
+  return { slug: c.slug, name: shopLabel(c.name_i18n, lang), description: pick(c.description_i18n, lang) };
 }
 
 /** Active home sections in their time window; product rails get their products resolved. */
@@ -83,7 +83,7 @@ export async function home(db: Db, lang: Lang, assetBase: string, buffer: number
     sections.rows.map(async (s) => {
       const payload: Record<string, unknown> = { ...s.payload };
       for (const key of ['title', 'subtitle'] as const) {
-        if (payload[key] && typeof payload[key] === 'object') payload[key] = pick(payload[key] as I18nValue, lang);
+        if (payload[key] && typeof payload[key] === 'object') payload[key] = shopLabel(payload[key] as I18nValue, lang);
       }
       if (s.type === 'product_rail') {
         const parsed = catalogQuerySchema.safeParse({ ...(payload.query as object), page: '1', pageSize: '12', lang });

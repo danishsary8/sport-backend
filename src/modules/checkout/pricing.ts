@@ -51,7 +51,7 @@ export async function pricedCheckout(db: Exec, cart: CartRow | undefined, opts: 
   const items = cart ? await db.select().from(cartItems).where(eq(cartItems.cartId, cart.id)).orderBy(cartItems.createdAt, cartItems.id) : [];
   const infos = await variantInfo(db, [...new Set(items.map((i) => i.variantId))], buffer, opts.countedStockBranchId);
   const promoCode = opts.promoOverride !== undefined ? opts.promoOverride : (cart?.promoCode ?? null);
-  const promoLookup = promoCode ? await findPromotion(db, promoCode, opts.now ?? new Date()) : null;
+  const promoLookup = promoCode ? await findPromotion(db, promoCode, opts.now ?? new Date(), opts.lang) : null;
 
   const inputs: PriceLineInput[] = items.map((item) => {
     const info = infos.get(item.variantId);
@@ -77,7 +77,7 @@ export async function pricedCheckout(db: Exec, cart: CartRow | undefined, opts: 
     delivery,
     rules,
   };
-  const pricing = priceCart(input);
+  const pricing = priceCart(input, opts.lang);
 
   const totals = quantitiesByVariant(items);
   const lines: CartLineView[] = items.map((item, i) => {
@@ -91,7 +91,7 @@ export async function pricedCheckout(db: Exec, cart: CartRow | undefined, opts: 
     return {
       id: item.id,
       productSlug: info?.product_slug ?? '',
-      productName: info ? (pick(info.name_i18n, opts.lang) ?? info.product_slug) : 'Unavailable item',
+      productName: info ? (pick(info.name_i18n, opts.lang) ?? info.product_slug) : opts.lang === 'km' ? 'ទំនិញនេះលែងមានលក់ហើយ' : 'Unavailable item',
       brand: info?.brand_name ?? '',
       imageUrl: assetUrl(opts.assetBase, info?.image_path),
       size: info?.size_label ?? '',
@@ -127,7 +127,7 @@ export async function pricedCheckout(db: Exec, cart: CartRow | undefined, opts: 
     pricing,
     view,
     delivery,
-    reprice: (d) => priceCart({ ...input, delivery: d }),
+    reprice: (d) => priceCart({ ...input, delivery: d }, opts.lang),
     promotionId: promoLookup && 'promotionId' in promoLookup && pricing.promo.applied ? promoLookup.promotionId : null,
   };
 }

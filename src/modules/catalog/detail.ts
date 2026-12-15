@@ -6,6 +6,17 @@ import { pick, type Lang } from './i18n.js';
 import { aggregatesCte, cardColumns, type ListedRow } from './listing.js';
 import { assetUrl, toCard, type ProductCard } from './view.js';
 
+const sizeLabels = new Map([
+  ['Size', 'ទំហំ'],
+  ['Age', 'អាយុ'],
+  ['Foot length (cm)', 'ប្រវែងបាតជើង (សម)'],
+  ['Chest (cm)', 'រង្វង់ទ្រូង (សម)'],
+  ['Length (cm)', 'ប្រវែង (សម)'],
+  ['Circumference (cm)', 'រង្វង់បាល់ (សម)'],
+  ['Under 8', 'ក្រោម ៨ ឆ្នាំ'],
+  ['12 and over', 'ចាប់ពី ១២ ឆ្នាំឡើងទៅ'],
+]);
+
 export interface VariantView {
   id: string;
   size: string;
@@ -64,7 +75,11 @@ async function sizeGuideFor(db: Db, category: string, lang: Lang): Promise<SizeG
   const r = await db.execute<{ guide: SizeGuideSetting | null }>(sql`select value->${category} as guide from settings where key = 'size_guides'`);
   const g = r.rows[0]?.guide;
   if (!g || !Array.isArray(g.columns) || !Array.isArray(g.rows)) return null;
-  return { title: pick(g.title, lang) ?? '', columns: g.columns.map(String), rows: g.rows.map((row) => row.map(String)), note: g.note ? pick(g.note, lang) : null };
+  const label = (cell: unknown) => {
+    const text = String(cell);
+    return lang === 'km' ? sizeLabels.get(text) ?? text : text;
+  };
+  return { title: pick(g.title, lang) ?? '', columns: g.columns.map(label), rows: g.rows.map((row) => row.map(label)), note: g.note ? pick(g.note, lang) : null };
 }
 
 export async function productDetail(db: Db, slug: string, lang: Lang, assetBase: string, buffer: number): Promise<ProductDetail> {

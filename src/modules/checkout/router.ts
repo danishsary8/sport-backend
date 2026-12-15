@@ -7,7 +7,7 @@ import { validate } from '../../middleware/validate.js';
 import { allowsPickup } from '../branches/pickup.js';
 import { cartOwner } from '../cart/owner.js';
 import { findCart } from '../cart/service.js';
-import { langSchema, pick, type Lang } from '../catalog/i18n.js';
+import { langSchema, shopLabel, type Lang } from '../catalog/i18n.js';
 import { loadReturnRules } from '../rma/rules.js';
 import { PHNOM_PENH, deliveryOption, type DeliveryChoice } from '../pricing/context.js';
 import { availablePaymentMethods, paymentMethodsEnabled } from '../settings/payments.js';
@@ -84,7 +84,7 @@ export function checkoutRouter(ctx: AppContext): Router {
         ? priced.delivery
         : await deliveryOption(db, { fulfillment: 'delivery', methodId, provinceCode: input.provinceCode });
       const fee = rate.rate ? priced.reprice(rate).shippingCents : null;
-      shippingOptions.push({ methodId, name: pick(method.nameI18n, lang), available: fee !== null, feeCents: fee, eta: pick(rate.eta ?? null, lang) });
+      shippingOptions.push({ methodId, name: shopLabel(method.nameI18n, lang), available: fee !== null, feeCents: fee, eta: shopLabel(rate.eta ?? null, lang) });
     }
     const pickupBranches = (await db.select({ id: branches.id, name: branches.name, pickupEnabled: branches.pickupEnabled }).from(branches).orderBy(asc(branches.sort)))
       .filter((b) => allowsPickup(b, pilotBranchId))

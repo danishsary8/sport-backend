@@ -64,7 +64,6 @@ interface FacetRow extends Record<string, unknown> {
   season: string | null;
   continent: string | null;
   units: number;
-  q_ok: boolean;
   sizes: { label: string; sort: number }[] | null;
   colors: string[] | null;
 }
@@ -118,7 +117,6 @@ function matches(r: FacetRow, f: CatalogFilters, exclude?: FilterKey): boolean {
   if (use('priceMax') && r.price > f.priceMax!) return false;
   if (use('discount') && r.d < DISCOUNT_BANDS[f.discount!]!) return false;
   if (use('inStockOnly') && f.inStockOnly && r.units <= 0) return false;
-  if (f.q && !r.q_ok) return false;
   return true;
 }
 
@@ -150,10 +148,10 @@ export async function buildFacets(db: Db, f: CatalogFilters, lang: Lang, buffer:
     db.execute<FacetRow>(sql`
       with ${cte}
       select base.id, base.category_slug, base.brand_slug, base.brand_name, base.attributes, base.flags, base.price, base.season, base.continent,
-        coalesce(base.discount_pct, 0) as d, base.units, (${qOk}) as q_ok,
+        coalesce(base.discount_pct, 0) as d, base.units,
         (select json_agg(json_build_object('label', v.size_label, 'sort', v.size_sort)) from variants v where v.product_id = base.id and v.status = 'active') as sizes,
         (select array_agg(pc.name order by pc.sort) from product_colors pc where pc.product_id = base.id) as colors
-      from base`),
+      from base where ${qOk}`),
     db.execute<{ slug: string; name: { en: string; km?: string }; sort: number }>(sql`select slug, name_i18n as name, sort from categories order by sort`),
   ]);
   const rows = productRows.rows;

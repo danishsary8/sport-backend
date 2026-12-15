@@ -26,7 +26,7 @@ function appWithLogs() {
   const { lines, stream } = sink();
   const logger = createLogger({ logLevel: 'info', nodeEnv: 'test' }, stream);
   const app = express();
-  app.use(httpLogger(logger));
+  app.use(httpLogger(logger, { waitingCount: 0, totalCount: 1, idleCount: 1 }));
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));
   app.get('/ready', (_req, res) => res.json({ status: 'ready' }));
   app.get('/boom', () => {

@@ -11,7 +11,7 @@ import { langSchema, shopLabel, type Lang } from '../catalog/i18n.js';
 import { loadReturnRules } from '../rma/rules.js';
 import { PHNOM_PENH, deliveryOption, type DeliveryChoice } from '../pricing/context.js';
 import { availablePaymentMethods, paymentMethodsEnabled } from '../settings/payments.js';
-import { pricedCheckout } from './pricing.js';
+import { pricedCheckout, quoteVersion } from './pricing.js';
 import { recoverCheckout, requestHash, withIdempotency } from './idempotency.js';
 import { placeOrderSchema, type PlaceOrderInput } from './orderInput.js';
 import { placeOrder, type PlacedOrder } from './placeOrder.js';
@@ -93,6 +93,8 @@ export function checkoutRouter(ctx: AppContext): Router {
     const pilotFulfillmentUnavailable = pilotBranchId && (input.fulfillment !== 'pickup'
       || !pickupBranches.some((branch) => !input.pickupBranchId || branch.id === input.pickupBranchId));
     res.json({
+      quoteVersion: quoteVersion(priced),
+      khrRate: priced.khrRate,
       cart: pilotFulfillmentUnavailable ? { ...priced.view, checkoutReady: false } : priced.view,
       ...(pilotBranchId ? { pickupOnly: true } : {}),
       shippingOptions,

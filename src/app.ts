@@ -98,7 +98,7 @@ export function createApp(deps: AppDeps): express.Express {
   app.set('trust proxy', config.trustProxyHops);
 
   app.use(requestId);
-  app.use(httpLogger(logger));
+  app.use(httpLogger(logger, deps.db.pool));
   // A JSON API: nothing may load or frame its responses; other helmet defaults stay on.
   app.use(
     helmet({

@@ -38,7 +38,7 @@ import { planAllocations, type AllocationLine } from './allocation.js';
 import type { PlaceOrderInput } from './orderInput.js';
 import { signOrderToken } from './orderToken.js';
 import { startPaymentAttempt } from './paymentAttempt.js';
-import { pricedCheckout } from './pricing.js';
+import { pricedCheckout, quoteVersion } from './pricing.js';
 import { pgCode, withSerializable } from './serializable.js';
 import { creditToUse, lockCredit } from '../credit/service.js';
 import { settleWithoutPayment } from '../payments/confirm.js';
@@ -215,9 +215,13 @@ export async function placeOrder(
     }
 
     const discountCents = pricing.merchandiseCents + (pricing.shippingCents ?? 0) - pricing.totalCents;
-    const khrRate = await settingNumber(tx, 'khr_rate', 'rate', 4100);
+    const { khrRate } = priced;
     // Store credit comes off last, after discounts and delivery; the rest is paid as usual.
     const creditCents = input.useStoreCredit && user ? creditToUse(await lockCredit(tx, user.id), pricing.totalCents) : 0;
+    const confirmed = input.confirmedQuote;
+    if (confirmed && (confirmed.version !== quoteVersion(priced) || confirmed.creditCents !== creditCents)) {
+      throw new AppError('quote_changed', 409, 'Your bag or price changed. Review the updated total before placing your order.');
+    }
     const totalCents = pricing.totalCents - creditCents;
     const totalKhr = creditCents ? Math.round((totalCents * khrRate) / 10000) * 100 : pricing.totalKhr;
     const status: OrderStatus = cash ? 'awaiting_pickup_payment' : 'pending_payment';

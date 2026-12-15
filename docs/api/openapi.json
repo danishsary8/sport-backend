@@ -9862,6 +9862,15 @@
                       ],
                       "additionalProperties": false
                     },
+                    "quoteVersion": {
+                      "type": "string",
+                      "minLength": 64,
+                      "maxLength": 64
+                    },
+                    "khrRate": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
                     "pickupOnly": {
                       "type": "boolean",
                       "const": true
@@ -9947,6 +9956,8 @@
                   },
                   "required": [
                     "cart",
+                    "quoteVersion",
+                    "khrRate",
                     "shippingOptions",
                     "pickupBranches",
                     "paymentMethods"
@@ -10181,6 +10192,24 @@
                   },
                   "useStoreCredit": {
                     "type": "boolean"
+                  },
+                  "confirmedQuote": {
+                    "type": "object",
+                    "properties": {
+                      "version": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "creditCents": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "creditCents"
+                    ]
                   },
                   "acceptTerms": {
                     "type": "boolean",

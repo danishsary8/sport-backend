@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Database } from '../../src/db/client.js';
 import { FakeNotifier } from '../../src/modules/notifications/notifier.js';
-import { enqueueOrderNotifications, processOutbox } from '../../src/modules/notifications/outbox.js';
+import { enqueueOrderNotifications, processOutbox, retryFailedNotification } from '../../src/modules/notifications/outbox.js';
 import { withCatalog } from '../helpers/catalog.js';
 import { closeTestDb, testDb } from '../helpers/db.js';
 
@@ -83,8 +83,16 @@ describe('notification outbox', () => {
 
     await q("update notification_outbox set attempts = 7, next_attempt_at = now() - interval '1 minute'");
     email.failNext(1);
-    await processOutbox(database.db, { telegram: new FakeNotifier('telegram'), email }, new Date());
+    const events: { id: number; channel: string }[] = [];
+    const channels = { telegram: new FakeNotifier('telegram'), email };
+    await processOutbox(database.db, channels, new Date(), 20, event => events.push(event));
+    expect(events).toEqual([{ id: expect.any(Number), channel: 'email' }]);
+    const id = events[0]!.id;
     expect((await rows())[0].status).toBe('failed');
+    expect(await retryFailedNotification(database.db, id, 7)).toBe(false);
+    expect(await Promise.all([1, 2].map(() => retryFailedNotification(database.db, id, 8))).then(r => r.filter(Boolean))).toHaveLength(1);
+    expect(await processOutbox(database.db, channels, new Date(Date.now() + 1000))).toMatchObject({ sent: 1 });
+    expect(await retryFailedNotification(database.db, id, 8)).toBe(false);
   });
 
   it('skips a channel that is not configured', async () => {

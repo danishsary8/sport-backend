@@ -175,7 +175,9 @@ export async function sweepOnce(input: SweepDeps & { shouldStop?: () => boolean 
 
       // Notifications first: they don't depend on the payment service.
       try {
-        result.notifications = await processOutbox(db, deps.notifiers, now);
+        result.notifications = await processOutbox(db, deps.notifiers, now, 20, (event) => {
+          deps.logger.error({ event: 'notification_exhausted', ...event }, 'Notification delivery exhausted retries');
+        });
       } catch (error) {
         deps.logger.error({ err: safeError(error) }, 'Sweeper: notifications failed');
       }

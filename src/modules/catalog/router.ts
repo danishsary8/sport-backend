@@ -29,13 +29,14 @@ const FONT_LABELS: Record<FontId, string> = { 'pro-condensed': 'Pro condensed', 
 export const PUBLIC_CACHE = 'public, no-cache';
 
 // Share only concurrent public reads. Never retain a result after an edit or a failed query.
-export function shareCatalogRead<T>(read: (lang: Lang) => Promise<T>) {
-  const pending = new Map<Lang, Promise<T>>();
-  return (lang: Lang): Promise<T> => {
-    const current = pending.get(lang);
+export function shareCatalogRead<T, K = Lang>(read: (key: K) => Promise<T>) {
+  const pending = new Map<string, Promise<T>>();
+  return (input: K): Promise<T> => {
+    const key = JSON.stringify(input);
+    const current = pending.get(key);
     if (current) return current;
-    const result = read(lang).finally(() => pending.delete(lang));
-    pending.set(lang, result);
+    const result = read(input).finally(() => pending.delete(key));
+    pending.set(key, result);
     return result;
   };
 }
@@ -44,17 +45,21 @@ export function catalogRouter(ctx: AppContext): Router {
   const router = Router();
   const { db } = ctx.database;
 
-  async function listing(req: Request, res: Response): Promise<void> {
-    const query = req.query as unknown as CatalogQuery;
+  const readListing = shareCatalogRead(async (query: CatalogQuery) => {
     const [filters, buffer] = await Promise.all([resolveFilters(db, query), safetyBuffer(db)]);
     const { rows, total } = await listProducts(db, filters, { ...query, buffer });
-    res.setHeader('Cache-Control', PUBLIC_CACHE);
-    res.json({
+    return {
       products: rows.map((r) => toCard(r, query.lang, ctx.config.assetBaseUrl)),
       total,
       page: query.page,
       pageSize: query.pageSize,
-    });
+    };
+  });
+
+  async function listing(req: Request, res: Response): Promise<void> {
+    const result = await readListing(req.query as unknown as CatalogQuery);
+    res.setHeader('Cache-Control', PUBLIC_CACHE);
+    res.json(result);
   }
 
   router.get('/catalog/products', validate({ query: catalogQuerySchema }), listing);
@@ -71,11 +76,15 @@ export function catalogRouter(ctx: AppContext): Router {
     listing,
   );
 
-  router.get('/catalog/filters', validate({ query: catalogQuerySchema }), async (req, res) => {
-    const query = req.query as unknown as CatalogQuery;
+  const readFilters = shareCatalogRead(async (query: CatalogQuery) => {
     const [filters, buffer] = await Promise.all([resolveFilters(db, query), safetyBuffer(db)]);
+    return buildFacets(db, filters, query.lang, buffer);
+  });
+
+  router.get('/catalog/filters', validate({ query: catalogQuerySchema }), async (req, res) => {
+    const result = await readFilters(req.query as unknown as CatalogQuery);
     res.setHeader('Cache-Control', PUBLIC_CACHE);
-    res.json(await buildFacets(db, filters, query.lang, buffer));
+    res.json(result);
   });
 
   const langQuery = z.object({ lang: langSchema });

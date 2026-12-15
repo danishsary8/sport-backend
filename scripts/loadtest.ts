@@ -47,13 +47,15 @@ async function main(): Promise<void> {
     cookies.push((res.headers.get('set-cookie') ?? '').split(';')[0]!);
   }
 
-  const body = JSON.stringify(guestOrder(address));
+  const order = guestOrder(address);
   const latencies: number[] = [];
   const statuses: Record<string, number> = {};
   let retries = 0;
   const started = performance.now();
   await Promise.all(
-    cookies.map(async (cookie) => {
+    cookies.map(async (cookie, index) => {
+      // Distinct shoppers must not share the per-phone unpaid order limit.
+      const body = JSON.stringify({ ...order, contact: { ...order.contact, phone: `012${345600 + index}` } });
       const key = randomUUID();
       for (let attempt = 1; attempt <= 4; attempt++) {
         const t = performance.now();

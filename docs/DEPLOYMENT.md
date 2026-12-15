@@ -134,3 +134,24 @@ the API's `/ready` (database) and `/health/signup` (production verification conf
 For the last two, require HTTP 200 and the respective keywords `ready` and `configured`.
 Confirm the alert contact with a test notification. These checks do not validate a real Firebase
 login or bank settlement. Rehearse both separately before accepting payments.
+
+## Checkout release and latency checks
+
+Deploy the API first. Older clients may omit `confirmedQuote`. The updated storefront
+requires a quote version and exchange rate. Before shipping it, check the API with
+`node scripts/check-release.mjs https://sport-castle-api.onrender.com`.
+This uses public health probes and an empty guest quote. It never places an order.
+Check the same quote via the storefront's /v1 proxy before enabling customer traffic.
+For a rollback, restore the previous storefront before rolling back the API.
+
+A `quote_changed` response (HTTP 409) means the commercial terms or applied credit
+changed. Refresh the bag, quote and balance, and ask the shopper to confirm again.
+Do not automatically replay with a new key. For a lost response, keep the original
+request and idempotency key.
+
+Access logs include `route` (the route pattern), `responseTime` in milliseconds,
+`slow` (at least 500 ms), `dbWaiting` and `dbInUse` at completion. Group by
+method and route and compare the 95th percentile over similar traffic intervals.
+Repeated waits alongside high latency suggest pool pressure. Check query duration
+and database limits before changing pool size. Separate cold starts from warm traffic.
+No access-log line is emitted for the three health probes.

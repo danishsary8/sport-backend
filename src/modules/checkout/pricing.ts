@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import type { Exec } from '../../db/exec.js';
 import { cartItems, type CartItemRow, type CartRow, type UserRow } from '../../db/schema/index.js';
@@ -23,7 +24,20 @@ export interface CheckoutPricingOptions {
   promoOverride?: string | null;
 }
 
+// Compare commercial terms only. Stock counts, localized copy and image
+// URLs may change without changing what the shopper agreed to buy.
+export function quoteVersion({ view, pricing, khrRate, items }: PricedCheckout): string {
+  const lines = view.lines.map((line, i) => [
+    line.id, items[i]!.variantId, line.qty, line.customPrint, line.unitPriceCents,
+    line.printFeeCents, line.discountCents, line.lineTotalCents,
+  ]);
+  return createHash('sha256').update(JSON.stringify([
+    lines, view.promoCode, pricing.shippingCents, pricing.totalCents, pricing.totalKhr, khrRate,
+  ])).digest('hex');
+}
+
 export interface PricedCheckout {
+  khrRate: number;
   cart: CartRow | undefined;
   items: CartItemRow[];
   infos: Map<string, VariantInfo>;
@@ -122,6 +136,7 @@ export async function pricedCheckout(db: Exec, cart: CartRow | undefined, opts: 
   };
   return {
     cart,
+    khrRate: rules.khrRate,
     items,
     infos,
     pricing,

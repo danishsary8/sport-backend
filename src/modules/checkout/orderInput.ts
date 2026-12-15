@@ -48,6 +48,11 @@ export const placeOrderSchema = z
     note: z.string().trim().max(500).optional(),
     /** Members: spend store credit on this order (up to the total). */
     useStoreCredit: z.boolean().optional(),
+    // Optional for previously deployed clients. Never used to calculate prices.
+    confirmedQuote: z.object({
+      version: z.string().regex(/^[a-f0-9]{64}$/),
+      creditCents: z.number().int().nonnegative(),
+    }).optional(),
     acceptTerms: z.literal(true, { error: 'Please accept the terms to place your order' }),
     lang: langSchema,
   })

@@ -91,8 +91,10 @@ describe('background job lock', () => {
   it('drops a connection whose unlock failed, so the lock cannot stay held', async () => {
     const realConnect = database.pool.connect.bind(database.pool);
     let destroyed = false;
+    let backendPid: number | undefined;
     const spy = vi.spyOn(database.pool, 'connect').mockImplementationOnce((async () => {
       const client = await realConnect();
+      backendPid = (await client.query('select pg_backend_pid() as pid')).rows[0].pid;
       const query = client.query.bind(client);
       const release = client.release.bind(client);
       (client as unknown as { query: unknown }).query = (text: unknown, values?: unknown) =>
@@ -109,6 +111,13 @@ describe('background job lock', () => {
       spy.mockRestore();
     }
     expect(destroyed).toBe(true);
+    // pg closes the socket asynchronously. Wait for PostgreSQL to release this
+    // session's locks before testing a single new sweep, never retry the sweep.
+    expect(backendPid).toBeDefined();
+    await vi.waitFor(async () => {
+      const locks = await database.pool.query("select 1 from pg_locks where pid = $1 and locktype = 'advisory'", [backendPid]);
+      expect(locks.rowCount).toBe(0);
+    }, { timeout: 1500, interval: 20 });
     const next = await sweepOnce(sweepDeps());
     expect(next.locked).toBe(true);
   });

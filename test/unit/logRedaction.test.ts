@@ -1,3 +1,4 @@
+import { httpLogger } from '../../src/middleware/httpLog.js';
 import { Writable } from 'node:stream';
 import express from 'express';
 import request from 'supertest';
@@ -48,5 +49,19 @@ describe('log redaction', () => {
     expect(text).not.toContain('12345678');
     expect(text).not.toContain('dara@example.com');
     expect(text).not.toContain('Sok Dara');
+  });
+});
+
+it('reports latency and pool pressure by route without raw customer data', async () => {
+  const { lines, stream } = sink();
+  const logger = createLogger({ logLevel: 'info', nodeEnv: 'test' }, stream);
+  const app = express();
+  app.use(httpLogger(logger, { waitingCount: 2, totalCount: 6, idleCount: 1 }));
+  app.get('/orders/:number', (_req, res) => res.sendStatus(200));
+  await request(app).get('/orders/private-order?query=private-search').set('idempotency-key', 'private-key').expect(200);
+  expect(lines.join('')).not.toContain('private-');
+  expect(JSON.parse(lines[0]!)).toMatchObject({
+    route: '/orders/:number', responseTime: expect.any(Number), slow: expect.any(Boolean),
+    dbWaiting: 2, dbInUse: 5, res: { statusCode: 200 },
   });
 });

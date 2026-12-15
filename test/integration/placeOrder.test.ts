@@ -339,3 +339,24 @@ it('waits for a live claim and releases a checkout abandoned during a restart', 
   await recover().expect(200, { status: 'missing' });
   expect((await q('select count(*)::int as n from orders')).rows[0].n).toBe(0);
 });
+
+it('rejects stale quotes without ordering, then accepts the reviewed price exactly once', async () => {
+  const agent = await guestWithBag([{ variantId: v.jerseyM, qty: 1 }]);
+  const quote = () => agent.post('/v1/checkout/quote').send({ fulfillment: 'delivery', provinceCode: '12', shippingMethodId: 'pp_rider' }).expect(200);
+  const first = (await quote()).body;
+  const submit = (version: string, creditCents = 0, key = idem()) =>
+    agent.post('/v1/orders').set(key).send(guestOrder(address, { confirmedQuote: { version, creditCents } }));
+  await submit(first.quoteVersion, 1).expect(409);
+  await agent.put('/v1/cart/promo').send({ code: 'CASTLE10' }).expect(200);
+  const stale = await submit(first.quoteVersion).expect(409);
+  expect(stale.body.error.code).toBe('quote_changed');
+  expect((await q('select id from orders')).rowCount).toBe(0);
+  const reviewed = (await quote()).body;
+  expect(reviewed.cart.lines).toHaveLength(1);
+  expect(reviewed.cart.pricing.totalCents).not.toBe(first.cart.pricing.totalCents);
+  const key = idem();
+  const placed = await submit(reviewed.quoteVersion, 0, key).expect(201);
+  expect(placed.body.order.pricing.totalCents).toBe(reviewed.cart.pricing.totalCents);
+  await submit(reviewed.quoteVersion, 0, key).expect(201);
+  expect((await q('select id from orders')).rowCount).toBe(1);
+});

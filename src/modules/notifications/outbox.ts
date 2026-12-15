@@ -1,8 +1,8 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import type { Exec } from '../../db/exec.js';
 import { notificationOutbox, orderItems, orders, type ProductSnapshot } from '../../db/schema/index.js';
-import type { Notifier } from './notifier.js';
+import { DeliveryUncertain, type Notifier } from './notifier.js';
 import { render, type OrderNotice, type Template } from './templates.js';
 
 export const MAX_ATTEMPTS = 8;
@@ -76,7 +76,9 @@ export async function enqueueRmaNotification(tx: Exec, template: 'rma_requested'
   }
 }
 
-/** Sends due messages. Rows are leased first, so parallel workers never send one twice. */
+const uncertain = new DeliveryUncertain().message;
+
+/** Claim each row immediately before sending. A lost acknowledgement must never trigger an automatic resend. */
 export async function processOutbox(
   db: Db,
   notifiers: { telegram: Notifier; email: Notifier },
@@ -84,52 +86,62 @@ export async function processOutbox(
   limit = 20,
   onExhausted?: (event: { id: number; channel: string }) => void,
 ): Promise<{ sent: number; failed: number; skipped: number }> {
-  const leased = await db.execute<{ id: number; channel: 'telegram' | 'email'; recipient: string; template: Template; payload: OrderNotice; attempts: number }>(sql`
-    update notification_outbox set next_attempt_at = ${new Date(now.getTime() + LEASE_MINUTES * 60_000)}
-    where id in (
-      select id from notification_outbox where status = 'pending' and date_trunc('milliseconds', next_attempt_at) <= ${now}
-      order by id limit ${limit} for update skip locked
-    )
-    returning id, channel, recipient, template, payload, attempts`);
-  const result = { sent: 0, failed: 0, skipped: 0 };
-  // UPDATE … RETURNING gives rows in no set order; send in the order they were queued (payment before status).
-  const due = [...leased.rows].sort((a, b) => Number(a.id) - Number(b.id));
-  for (const row of due) {
+  const started = Date.now();
+  const interrupted = await db.execute<{ id: string; channel: string }>(sql`
+    update notification_outbox set status = 'failed', last_error = ${uncertain}
+    where status = 'sending' and next_attempt_at <= ${now} returning id, channel`);
+  for (const row of interrupted.rows) onExhausted?.({ id: Number(row.id), channel: row.channel });
+
+  const due = await db.execute<{ id: string; attempts: number }>(sql`
+    select id, attempts from notification_outbox
+    where status = 'pending' and date_trunc('milliseconds', next_attempt_at) <= ${now}
+    order by id limit ${limit}`);
+  const result = { sent: 0, failed: interrupted.rows.length, skipped: 0 };
+  for (const candidate of due.rows) {
+    const claim = await db.execute<{ channel: 'telegram' | 'email'; recipient: string; template: Template; payload: OrderNotice }>(sql`
+      update notification_outbox set status = 'sending', attempts = attempts + 1,
+        next_attempt_at = ${new Date(now.getTime() + (Date.now() - started) + LEASE_MINUTES * 60_000)}
+      where id = ${candidate.id} and status = 'pending' and attempts = ${candidate.attempts}
+      returning channel, recipient, template, payload`);
+    const row = claim.rows[0];
+    if (!row) continue;
+    const id = Number(candidate.id);
+    const attempts = candidate.attempts + 1;
+    const owned = and(eq(notificationOutbox.id, id), eq(notificationOutbox.status, 'sending'), eq(notificationOutbox.attempts, attempts));
     const notifier = notifiers[row.channel];
     if (!notifier.configured) {
-      await db.update(notificationOutbox).set({ status: 'skipped', lastError: 'not configured' }).where(eq(notificationOutbox.id, row.id));
+      await db.update(notificationOutbox).set({ status: 'skipped', lastError: 'not configured', attempts: candidate.attempts }).where(owned);
       result.skipped += 1;
       continue;
     }
     try {
       const message = render(row.template, row.payload, row.channel, row.channel === 'email' || row.recipient !== 'ops' ? 'customer' : 'ops');
-      await notifier.send({ channel: row.channel, to: row.recipient, ...message });
-      await db.update(notificationOutbox).set({ status: 'sent', sentAt: now, attempts: row.attempts + 1 }).where(eq(notificationOutbox.id, row.id));
-      result.sent += 1;
+      await notifier.send({ channel: row.channel, to: row.recipient, deliveryKey: `sport-outbox-${candidate.id}`, ...message });
     } catch (error) {
-      const attempts = row.attempts + 1;
+      const stop = error instanceof DeliveryUncertain || attempts >= MAX_ATTEMPTS;
       const message = (error instanceof Error ? error.message : String(error)).slice(0, 300);
-      await db
-        .update(notificationOutbox)
-        .set({
-          attempts,
-          lastError: message,
-          status: attempts >= MAX_ATTEMPTS ? 'failed' : 'pending',
-          nextAttemptAt: new Date(now.getTime() + Math.min(2 ** attempts, 60) * 60_000),
-        })
-        .where(eq(notificationOutbox.id, row.id));
+      await db.update(notificationOutbox).set({
+        lastError: message,
+        status: stop ? 'failed' : 'pending',
+        nextAttemptAt: new Date(now.getTime() + Math.min(2 ** attempts, 60) * 60_000),
+      }).where(owned);
       result.failed += 1;
-      if (attempts >= MAX_ATTEMPTS) onExhausted?.({ id: Number(row.id), channel: row.channel });
+      if (stop) onExhausted?.({ id, channel: row.channel });
+      continue;
     }
+    // Keep persistence outside the provider catch. If this fails, recovery handles the sending row.
+    await db.update(notificationOutbox).set({ status: 'sent', sentAt: now, lastError: null }).where(owned);
+    result.sent += 1;
   }
   return result;
 }
 
-/** Grant one additional attempt only. Concurrent operators cannot queue the same failure twice. */
-export async function retryFailedNotification(db: Db, id: number, attempts: number): Promise<boolean> {
+/** Resume delivery without resetting attempts. Concurrent operators cannot queue the same failure twice. */
+export async function retryFailedNotification(db: Db, id: number, attempts: number, verifiedUnsent = false): Promise<boolean> {
   const result = await db.execute(sql`
     update notification_outbox set status = 'pending', next_attempt_at = now()
     where id = ${id} and status = 'failed' and sent_at is null and attempts = ${attempts}
+      and (${verifiedUnsent} or (attempts >= ${MAX_ATTEMPTS} and last_error is distinct from ${uncertain}))
     returning id`);
   return result.rows.length === 1;
 }

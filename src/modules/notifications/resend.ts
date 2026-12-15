@@ -12,7 +12,7 @@ export function resendNotifier(cfg: { apiKey?: string; from?: string }, fetchImp
         fetchImpl,
         'https://api.resend.com/emails',
         { from: cfg.from, to: [message.to], subject: message.subject, text: message.text, ...(message.html ? { html: message.html } : {}) },
-        { authorization: `Bearer ${cfg.apiKey}` },
+        { authorization: `Bearer ${cfg.apiKey}`, ...(message.deliveryKey ? { 'Idempotency-Key': message.deliveryKey } : {}) },
       );
     },
   };

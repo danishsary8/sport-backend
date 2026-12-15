@@ -177,11 +177,21 @@ The audit cannot confirm delivery to a contact. No monitor settings are changed.
 ### Recover one failed notification
 
 Filter the admin notification log by failed status. The sweeper logs
-`notification_exhausted` with the ID and channel after automatic retries run out.
+`notification_exhausted` with the ID and channel when retries stop, including uncertain delivery.
 Configure a log alert on that event if using a log drain. Check provider history first.
 A timeout may mean the message was delivered. Do not replay stale updates or uncertain
 deliveries. After fixing the underlying problem, use the service shell with the ID and
 current attempt count from the log, for example `node dist/retry-notification.js 123 8`.
-This grants one more attempt through the normal worker. It preserves the count and
+This grants an exhausted delivery one more attempt through the normal worker. It preserves the count and
 rejects stale counts, sent, skipped and already queued messages. Refresh the admin log
 to confirm delivery. Never retry the payment or refund itself to resend a notification.
+
+A timeout, HTTP 408, server error or interrupted acknowledgement can leave a message
+accepted by the provider. The worker holds uncertain deliveries as failed for review.
+An interrupted sending row reaches this state on the first sweep after five minutes.
+Check the provider's delivery history. If accepted or still unknown, leave it on hold.
+Only after confirming non-delivery, use the current count and explicit confirmation,
+for example `node dist/retry-notification.js 123 1 --verified-unsent`. This resumes
+normal retry rules with the existing count. A repeated uncertain outcome stops again.
+Email attempts use a stable provider key per outbox row. Telegram has no equivalent
+key. Never rely on provider deduplication in place of verification.

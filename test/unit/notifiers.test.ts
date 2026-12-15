@@ -40,3 +40,20 @@ describe('resendNotifier', () => {
     expect(resendNotifier({ apiKey: 'k' }).configured).toBe(false);
   });
 });
+
+it.each([200, 429, 503])('releases the provider response stream on HTTP %i', async (status) => {
+  const response = new Response('body', { status });
+  const notifier = resendNotifier({ apiKey: 'test', from: 'shop@example.com' }, async (_url, init) => {
+    expect(new Headers(init?.headers).get('Idempotency-Key')).toBe('test-key');
+    return response;
+  });
+  const sent = notifier.send({ channel: 'email', to: 'a@example.com', subject: 'Order', text: 'Test', deliveryKey: 'test-key' });
+  if (status === 200) await sent;
+  else await expect(sent).rejects.toThrow(status === 429 ? 'HTTP 429' : 'Delivery uncertain');
+  expect(response.bodyUsed).toBe(true);
+});
+
+it('treats a lost provider response as uncertain', async () => {
+  const notifier = telegramNotifier({ botToken: 'test', chatId: 'test' }, async () => { throw new Error('timeout'); });
+  await expect(notifier.send({ channel: 'telegram', to: 'ops', subject: '', text: 'Test' })).rejects.toThrow('Delivery uncertain');
+});

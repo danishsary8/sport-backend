@@ -196,3 +196,49 @@ describe('paid late or twice', () => {
     expect((await q("select count(*)::int as n from stock_movements where reason = 'order_commit'")).rows[0].n).toBe(0);
   });
 });
+
+describe('customer actions during payment review', () => {
+  it('blocks another payment and cancellation even when an older attempt was approved late', async () => {
+    const { body } = await placeGuestOrder(ctx.app, address, { variantId: jerseyM, qty: 1 });
+    const url = `/v1/orders/${body.order.number}`;
+    const access = { contactPhone: '012345678', orderAccessToken: body.orderAccessToken };
+    await request(ctx.app).post(url + '/payments').send({ ...access, method: 'card' }).expect(201);
+    await applyProviderResult(deps(), body.payment!.tranId, { status: 'approved', amountCents: 1, raw: null }, 'sweeper');
+    const detail = await request(ctx.app).get(url).set('x-order-token', body.orderAccessToken!).expect(200);
+    expect(detail.body).toMatchObject({ order: { paymentUnderReview: true }, payment: { attempt: 2, instructions: null } });
+    const poll = await request(ctx.app).get(url + '/payment-status').set('x-order-token', body.orderAccessToken!).expect(200);
+    expect(poll.body).toMatchObject({ paymentUnderReview: true, latestPayment: { instructions: null } });
+    const track = await request(ctx.app).post('/v1/orders/track').send({ orderNumber: body.order.number, phone: access.contactPhone }).expect(200);
+    expect(track.body).toMatchObject({ orderAccessToken: null, order: { paymentUnderReview: true } });
+    for (const path of ['/payments', '/cancel']) {
+      const res = await request(ctx.app).post(url + path).send({ ...access, method: 'card' }).expect(409);
+      expect(res.body.error.code).toBe('payment_under_review');
+    }
+    expect(ctx.payments.created).toHaveLength(2);
+    expect(await orderRow(body.order.number)).toMatchObject({ status: 'pending_payment', payment_status: 'unpaid', needs_refund: true });
+  });
+
+  it('preserves a bank approval received just before payment creation times out', async () => {
+    ctx.payments.createTransaction = async (input) => {
+      await applyProviderResult(deps(), input.tranId, { status: 'approved', amountCents: input.amountCents, raw: null }, 'webhook');
+      throw new Error('Provider timed out');
+    };
+    const { body } = await placeGuestOrder(ctx.app, address, { variantId: jerseyM, qty: 1 });
+    expect(await orderRow(body.order.number)).toMatchObject({ payment_status: 'paid' });
+    expect((await q('select status from payments')).rows).toEqual([{ status: 'approved' }]);
+  });
+});
+
+it('withholds a new checkout link if the previous QR enters review while the bank responds', async () => {
+  const { body } = await placeGuestOrder(ctx.app, address, { variantId: jerseyM, qty: 1 });
+  const create = ctx.payments.createTransaction.bind(ctx.payments);
+  ctx.payments.createTransaction = async (input) => {
+    const result = await create(input);
+    await applyProviderResult(deps(), body.payment!.tranId, { status: 'approved', amountCents: 1, raw: null }, 'webhook');
+    return result;
+  };
+  const response = await request(ctx.app).post(`/v1/orders/${body.order.number}/payments`)
+    .send({ method: 'card', contactPhone: '012345678', orderAccessToken: body.orderAccessToken }).expect(409);
+  expect(response.body.error.code).toBe('payment_under_review');
+  expect((await q('select status from payments order by attempt')).rows).toEqual([{ status: 'approved' }, { status: 'cancelled' }]);
+});

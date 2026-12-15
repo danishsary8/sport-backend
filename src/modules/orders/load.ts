@@ -3,7 +3,7 @@ import type { Db } from '../../db/client.js';
 import { branches, orderEvents, orderItems, payments, products, type OrderItemRow, type OrderRow, type ProductSnapshot } from '../../db/schema/index.js';
 import { isNonReturnable, loadReturnRules } from '../rma/rules.js';
 import type { Lang } from '../catalog/i18n.js';
-import { orderView, paymentView, type OrderView, type PaymentView, type ReturnInfo } from './view.js';
+import { orderView, paymentUnderReview, paymentView, type OrderView, type PaymentView, type ReturnInfo } from './view.js';
 
 /** The customer view of an order with its timeline and latest payment attempt. */
 export async function loadOrderView(db: Db, order: OrderRow, opts: { lang: Lang; assetBase: string }): Promise<{ order: OrderView; payment: PaymentView | null }> {
@@ -16,7 +16,7 @@ export async function loadOrderView(db: Db, order: OrderRow, opts: { lang: Lang;
   const returns = await returnInfo(db, order, items);
   return {
     order: orderView(order, items, { ...opts, pickupBranchName: branchRows[0]?.name ?? null, events, returns }),
-    payment: latest[0] ? paymentView(latest[0]) : null,
+    payment: latest[0] ? paymentView(latest[0], paymentUnderReview(order)) : null,
   };
 }
 

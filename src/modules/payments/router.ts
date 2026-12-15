@@ -11,7 +11,7 @@ import { startPaymentAttempt } from '../checkout/paymentAttempt.js';
 import { cancelOrder, withStaffOrder } from '../orders/admin.js';
 import { findOrderForAccess } from '../orders/access.js';
 import { loadOrderView } from '../orders/load.js';
-import { paymentView } from '../orders/view.js';
+import { paymentUnderReview, paymentView } from '../orders/view.js';
 import { availablePaymentMethods, paymentMethodsEnabled } from '../settings/payments.js';
 import { refreshPayment } from './check.js';
 import { applyProviderResult } from './confirm.js';
@@ -49,7 +49,8 @@ export function orderPaymentsRouter(ctx: AppContext): Router {
     res.json({
       status: order.status,
       paymentStatus: order.paymentStatus,
-      latestPayment: payment ? paymentView(payment) : null,
+      paymentUnderReview: paymentUnderReview(order),
+      latestPayment: payment ? paymentView(payment, paymentUnderReview(order)) : null,
       reservedUntil: order.reservedUntil?.toISOString() ?? null,
     });
   });
@@ -94,6 +95,7 @@ export function orderPaymentsRouter(ctx: AppContext): Router {
         requirePhone: true,
       });
       const toClose = await withStaffOrder(db, found.number, { branchId: null }, async (tx, order) => {
+        if (paymentUnderReview(order)) throw new AppError('payment_under_review', 409, 'The shop is checking your payment. Please do not pay again.');
         if (order.paymentStatus !== 'unpaid' || !['pending_payment', 'awaiting_pickup_payment'].includes(order.status)) {
           throw new AppError('order_not_cancellable', 409, 'This order can no longer be cancelled here. Contact the shop.');
         }

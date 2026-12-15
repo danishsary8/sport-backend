@@ -38,6 +38,7 @@ export interface OrderView {
   number: string;
   status: string;
   paymentStatus: string;
+  paymentUnderReview: boolean;
   paymentMethod: string;
   fulfillment: string;
   contact: { name: string; phoneE164: string; email: string | null; channel: string };
@@ -61,8 +62,14 @@ export interface ReturnInfo {
   returnable: Map<string, number>;
 }
 
-export function paymentView(p: PaymentRow): PaymentView {
-  const instructions = (p.instructions as PaymentInstructions | null) ?? null;
+// An amount mismatch leaves the order unpaid until staff resolve the bank approval.
+// A refund flagged on an already settled order is a different workflow.
+export function paymentUnderReview(order: Pick<OrderRow, 'needsRefund' | 'paymentStatus'>): boolean {
+  return order.needsRefund && order.paymentStatus === 'unpaid';
+}
+
+export function paymentView(p: PaymentRow, hideInstructions = false): PaymentView {
+  const instructions = hideInstructions ? null : (p.instructions as PaymentInstructions | null) ?? null;
   return {
     attempt: p.attempt,
     method: p.method,
@@ -86,6 +93,7 @@ export function orderView(
     number: order.number,
     status: order.status,
     paymentStatus: order.paymentStatus,
+    paymentUnderReview: paymentUnderReview(order),
     paymentMethod: order.paymentMethod,
     fulfillment: order.fulfillment,
     contact: { name: order.contactName, phoneE164: order.contactPhoneE164, email: order.contactEmail, channel: order.contactChannel },

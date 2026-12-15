@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Db } from '../../db/client.js';
 import { AppError } from '../../lib/errors.js';
 import { langSchema } from './i18n.js';
-import { searchNeedle } from './searchText.js';
+import { searchTerms } from './searchText.js';
 
 /** A query param that may repeat (?brand=a&brand=b) → string[]. */
 const many = z
@@ -142,6 +142,15 @@ export function aggregatesCte(buffer: number): SQL {
     )`;
 }
 
+export function searchCondition(q: string): SQL {
+  const { category, text } = searchTerms(q);
+  const match = text
+    ? sql`(base.search_text like ${`%${escapeLike(text)}%`} or word_similarity(${text}, base.search_text) >= 0.5)`
+    : sql`true`;
+  if (category) return sql`(base.category_slug = ${category} and ${match})`;
+  return text ? match : sql`false`;
+}
+
 /** WHERE conditions over `base` for the given filters, optionally ignoring one (for its facet). */
 export function filterConditions(f: CatalogFilters, exclude?: FilterKey): SQL {
   const parts: SQL[] = [sql`true`];
@@ -178,11 +187,7 @@ export function filterConditions(f: CatalogFilters, exclude?: FilterKey): SQL {
   if (use('priceMax')) parts.push(sql`base.price <= ${f.priceMax}`);
   if (use('discount')) parts.push(sql`coalesce(base.discount_pct, 0) >= ${DISCOUNT_BANDS[f.discount!]}`);
   if (use('inStockOnly') && f.inStockOnly) parts.push(sql`base.units > 0`);
-  if (f.q && exclude !== 'q') {
-    const needle = searchNeedle(f.q);
-    const pattern = `%${escapeLike(needle)}%`;
-    parts.push(sql`(base.search_text like ${pattern} or word_similarity(${needle}, base.search_text) >= 0.5)`);
-  }
+  if (f.q && exclude !== 'q') parts.push(searchCondition(f.q));
   return sql.join(parts, sql` and `);
 }
 
@@ -206,7 +211,8 @@ export function unitsSold(productId: SQL): SQL {
 }
 
 export function orderBy(sort: CatalogQuery['sort'], q: string | undefined): SQL {
-  const relevance = q ? sql`word_similarity(${searchNeedle(q)}, base.search_text) desc, ` : sql``;
+  const text = q && searchTerms(q).text;
+  const relevance = text ? sql`word_similarity(${text}, base.search_text) desc, ` : sql``;
   switch (sort) {
     case 'new':
       // Newest first: the products most recently added to the shop.

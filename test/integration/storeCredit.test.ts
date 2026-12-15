@@ -87,6 +87,11 @@ describe('store credit', () => {
     expect(body.order.status).toBe('confirmed');
     expect(body.payment).toBeNull();
     expect(await balance()).toBe(100_000 - body.order.pricing.creditCents);
+    const number = body.order.number;
+    const cancelled = await request(ctx.app).post(`/v1/admin/orders/${number}/cancel`).set(bearer(admin)).send({ reason: 'Changed mind' }).expect(200);
+    expect(cancelled.body.needsRefund).toBe(false);
+    expect(await balance()).toBe(100_000);
+    expect((await q("select id from notification_outbox where template = 'needs_refund' and payload->>'number' = $1", [number])).rows).toHaveLength(0);
   });
 
   it('does not touch credit unless the customer asks, and gives it back when an unpaid order expires', async () => {

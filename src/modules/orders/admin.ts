@@ -25,7 +25,7 @@ import { recordEvent } from './events.js';
 import { enqueueOrderNotifications } from '../notifications/outbox.js';
 import { loadOrderView } from './load.js';
 import { transitionOrder, assertStaffTransition } from './transition.js';
-import type { OrderView } from './view.js';
+import { paymentUnderReview, type OrderView } from './view.js';
 import { loadRules } from '../pricing/context.js';
 import type { PaymentProvider } from '../payments/provider.js';
 import { commitAllocations, releaseAllocations, restockAllocations } from '../stock/locking.js';
@@ -241,7 +241,7 @@ export async function cancelOrder(tx: Tx, order: OrderRow, actor: string, reason
         await reverseLoyalty(tx, order.userId, earned.delta, Math.max(0, order.totalCents - order.shippingCents), 'order_cancelled', order.id, rules, `Order ${order.number} cancelled`);
       }
     }
-    if (!alreadyRefunded) {
+    if (!alreadyRefunded && order.totalCents > 0) {
       await tx.update(orders).set({ needsRefund: true }).where(eq(orders.id, order.id));
       await recordEvent(tx, { orderId: order.id, kind: 'flag', actor, note: 'Needs refund: paid order cancelled' });
       await enqueueOrderNotifications(tx, 'needs_refund', order.id, { reason: `paid order cancelled: ${reason}` });
@@ -259,6 +259,9 @@ export async function cancelOrder(tx: Tx, order: OrderRow, actor: string, reason
  * completed. The customer gets one "completed" message. Returns provider attempts to close.
  */
 export async function collectCash(tx: Tx, order: OrderRow, actor: string): Promise<string[]> {
+  if (paymentUnderReview(order)) {
+    throw new AppError('payment_under_review', 409, 'Resolve the payment review before collecting cash.');
+  }
   if (order.fulfillment !== 'pickup' || order.paymentStatus !== 'unpaid' || !['pending_payment', 'awaiting_pickup_payment', 'ready_for_pickup'].includes(order.status)) {
     throw new AppError('invalid_transition', 409, 'Only unpaid pickup orders can be paid in cash at the counter');
   }
@@ -291,7 +294,9 @@ export async function collectCash(tx: Tx, order: OrderRow, actor: string): Promi
 }
 
 export async function markRefunded(tx: Tx, order: OrderRow, actor: string, note?: string): Promise<void> {
-  if (order.paymentStatus !== 'paid') throw new AppError('invalid_transition', 409, 'Only a paid order can be marked refunded');
+  if (!order.needsRefund || order.paymentStatus !== 'paid' || order.totalCents <= 0) {
+    throw new AppError('invalid_transition', 409, 'Only a paid order with an outstanding monetary refund can be marked refunded');
+  }
   // A cancelled or expired order was refunded in full; otherwise the refund was for returned items and
   // the rest of the order stays paid.
   const whole = order.status === 'cancelled' || order.status === 'expired';

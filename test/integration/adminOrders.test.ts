@@ -176,6 +176,20 @@ describe('cancelling', () => {
 });
 
 describe('refunds, notes and cash at the counter', () => {
+  it('blocks cash collection until a flagged pickup payment has been reconciled', async () => {
+    const { body } = await placeGuestOrder(ctx.app, address, { variantId: jerseyM, qty: 1 }, {
+      fulfillment: 'pickup', pickupBranchId: 'sonthormuk', address: undefined, shippingMethodId: undefined,
+    });
+    const number = body.order.number;
+    await q('update orders set needs_refund = true where number = $1', [number]);
+    const before = await onHand();
+    await act(admin, number, 'collect-cash').expect(409);
+    expect(await onHand()).toEqual(before);
+    expect(await order(number)).toMatchObject({ payment_status: 'unpaid', needs_refund: true });
+    await act(admin, number, 'clear-refund-flag', { note: 'Provider confirmed no funds received' }).expect(200);
+    await act(admin, number, 'collect-cash').expect(200);
+  });
+
   it('keeps a partial refund off the full order refund timeline', async () => {
     const { body } = await placeGuestOrder(ctx.app, address, { variantId: jerseyM, qty: 1 });
     await payOrder(ctx.app, body.payment!.tranId);
@@ -183,7 +197,8 @@ describe('refunds, notes and cash at the counter', () => {
     await q('update orders set needs_refund = true where number = $1', [orderNumber]);
     const track = () => request(ctx.app).post('/v1/orders/track').send({ orderNumber, phone: '012345678' }).expect(200);
     expect((await track()).body.order.refundStatus).toBeNull();
-    await act(admin, orderNumber, 'refunded', {}).expect(200);
+    const submissions = await Promise.all([1, 2].map(() => act(admin, orderNumber, 'refunded', {})));
+    expect(submissions.map(r => r.status).sort()).toEqual([200, 409]);
     expect((await track()).body.order.refundStatus).toBeNull();
     const { rows } = await q("select id from notification_outbox where template = 'refund_recorded' and payload->>'number' = $1", [orderNumber]);
     expect(rows).toHaveLength(0);

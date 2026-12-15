@@ -10272,6 +10272,20 @@
                             "refunded"
                           ]
                         },
+                        "refundStatus": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "pending",
+                                "recorded"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "paymentUnderReview": {
                           "type": "boolean"
                         },
@@ -11096,6 +11110,20 @@
                             "unpaid",
                             "paid",
                             "refunded"
+                          ]
+                        },
+                        "refundStatus": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "pending",
+                                "recorded"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
                           ]
                         },
                         "paymentUnderReview": {
@@ -12442,6 +12470,20 @@
                             "refunded"
                           ]
                         },
+                        "refundStatus": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "pending",
+                                "recorded"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "paymentUnderReview": {
                           "type": "boolean"
                         },
@@ -13254,6 +13296,20 @@
                             "refunded"
                           ]
                         },
+                        "refundStatus": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "pending",
+                                "recorded"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "paymentUnderReview": {
                           "type": "boolean"
                         },
@@ -14043,6 +14099,20 @@
                             "unpaid",
                             "paid",
                             "refunded"
+                          ]
+                        },
+                        "refundStatus": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "pending",
+                                "recorded"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
                           ]
                         },
                         "paymentUnderReview": {

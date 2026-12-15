@@ -137,6 +137,7 @@ const orderBase = {
   number: z.string(),
   status: orderStatus,
   paymentStatus: z.enum(['unpaid', 'paid', 'refunded']),
+  refundStatus: z.enum(['pending', 'recorded']).nullable().optional(),
   paymentUnderReview: z.boolean().optional(),
   paymentMethod: paymentMethod,
   fulfillment: z.enum(['delivery', 'pickup']),

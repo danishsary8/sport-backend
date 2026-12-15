@@ -33,10 +33,11 @@ export async function enqueueOrderNotifications(tx: Exec, event: Template, order
     ...extra,
   };
   const rows: { channel: 'telegram' | 'email'; recipient: string }[] = [];
-  if (event !== 'status_changed') rows.push({ channel: 'telegram', recipient: 'ops' });
-  if ((event === 'payment_received' || event === 'status_changed') && order.contactEmail) rows.push({ channel: 'email', recipient: order.contactEmail });
+  const customerUpdate = event === 'payment_received' || event === 'status_changed' || event === 'refund_recorded';
+  if (event !== 'status_changed' && event !== 'refund_recorded') rows.push({ channel: 'telegram', recipient: 'ops' });
+  if (customerUpdate && order.contactEmail) rows.push({ channel: 'email', recipient: order.contactEmail });
   // The customer asked for updates on Telegram (they started the bot from their order page).
-  if ((event === 'payment_received' || event === 'status_changed') && order.telegramChatId) rows.push({ channel: 'telegram', recipient: order.telegramChatId });
+  if (customerUpdate && order.telegramChatId) rows.push({ channel: 'telegram', recipient: order.telegramChatId });
   if (rows.length === 0) return;
   await tx.insert(notificationOutbox).values(rows.map((r) => ({ ...r, template: event, payload: payload as unknown as Record<string, unknown> })));
 }

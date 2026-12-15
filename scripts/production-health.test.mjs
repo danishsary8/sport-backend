@@ -1,0 +1,31 @@
+/* global Response */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { auditMonitors, probe } from './production-health.mjs';
+
+test('rejects outages, wrong status and fallback pages', async () => {
+  const reply = (body, status = 200) => async () => new Response(body, { status });
+  await assert.rejects(probe('/', 'ready', reply('{"status":"ready"}', 503)));
+  await assert.rejects(probe('/', 'ready', reply('{"status":"ok"}')));
+  await assert.rejects(probe('/', null, reply('Maintenance')));
+  assert.ok(await probe('/', 'ready', reply('{"status":"ready"}')) >= 0);
+  assert.ok(await probe('/', null, reply('<div id="root"></div><script type="module"></script>')) >= 0);
+});
+
+test('checks keyword direction, contacts, active status and interval', async () => {
+  const base = { status: 2, interval: 300, alert_contacts: [{}], keyword_type: 2, type: 2 };
+  const monitors = [
+    { ...base, type: 1, url: 'https://sport-castle.vercel.app/' },
+    { ...base, url: 'https://sport-castle-api.onrender.com/ready', keyword_value: 'ready' },
+    { ...base, url: 'https://sport-castle-api.onrender.com/health/signup', keyword_value: 'configured' },
+  ];
+  const request = async () => Response.json({ stat: 'ok', monitors });
+  assert.deepEqual(await auditMonitors('test', request), []);
+  monitors[0].alert_contacts = [];
+  monitors[1].keyword_type = 1;
+  monitors[2].status = 0;
+  assert.equal((await auditMonitors('test', request)).length, 3);
+  monitors[2].status = 2;
+  monitors[2].interval = 600;
+  assert.equal((await auditMonitors('test', request)).length, 3);
+});

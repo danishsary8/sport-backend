@@ -155,3 +155,33 @@ method and route and compare the 95th percentile over similar traffic intervals.
 Repeated waits alongside high latency suggest pool pressure. Check query duration
 and database limits before changing pool size. Separate cold starts from warm traffic.
 No access-log line is emitted for the three health probes.
+
+### Production health workflow
+
+After a main branch CI run and hourly at minute 23 UTC, GitHub Actions checks
+API liveness, database readiness, signup configuration and the storefront tracking HTML.
+Run Production health manually on main to repeat. Three consecutive invalid responses,
+timeouts or responses of five seconds or more fail the job. An isolated cold start
+produces a warning. The job samples availability and cannot prove which revision is live.
+Check the commit in Render Events and Vercel when investigating a deployment.
+Enable failed Actions notifications in GitHub and confirm recipients with a test alert
+in UptimeRobot. Scheduled workflows can be delayed. Keep five-minute monitors enabled.
+
+For optional verification add the **read-only** UptimeRobot API key as the backend
+Actions secret `UPTIMEROBOT_READ_KEY`. The audit checks the first 1,000 monitors via
+getMonitors for up status, a contact, an interval of at most 300 seconds and the URLs
+in scripts/production-health.mjs. Use HTTP for the shop and keyword missing alerts for
+the two API probes. Missing credentials produce a warning. A failed audit fails the job.
+The audit cannot confirm delivery to a contact. No monitor settings are changed.
+
+### Recover one failed notification
+
+Filter the admin notification log by failed status. The sweeper logs
+`notification_exhausted` with the ID and channel after automatic retries run out.
+Configure a log alert on that event if using a log drain. Check provider history first.
+A timeout may mean the message was delivered. Do not replay stale updates or uncertain
+deliveries. After fixing the underlying problem, use the service shell with the ID and
+current attempt count from the log, for example `node dist/retry-notification.js 123 8`.
+This grants one more attempt through the normal worker. It preserves the count and
+rejects stale counts, sent, skipped and already queued messages. Refresh the admin log
+to confirm delivery. Never retry the payment or refund itself to resend a notification.

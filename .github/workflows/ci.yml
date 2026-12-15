@@ -32,6 +32,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
+      - run: node --test scripts/production-health.test.mjs
       - name: API contract is up to date
         run: npm run contracts:openapi && git diff --exit-code docs/api
       - run: npm run test:unit

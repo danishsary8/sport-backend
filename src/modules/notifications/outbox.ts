@@ -82,6 +82,7 @@ export async function processOutbox(
   notifiers: { telegram: Notifier; email: Notifier },
   now: Date,
   limit = 20,
+  onExhausted?: (event: { id: number; channel: string }) => void,
 ): Promise<{ sent: number; failed: number; skipped: number }> {
   const leased = await db.execute<{ id: number; channel: 'telegram' | 'email'; recipient: string; template: Template; payload: OrderNotice; attempts: number }>(sql`
     update notification_outbox set next_attempt_at = ${new Date(now.getTime() + LEASE_MINUTES * 60_000)}
@@ -118,7 +119,17 @@ export async function processOutbox(
         })
         .where(eq(notificationOutbox.id, row.id));
       result.failed += 1;
+      if (attempts >= MAX_ATTEMPTS) onExhausted?.({ id: Number(row.id), channel: row.channel });
     }
   }
   return result;
+}
+
+/** Grant one additional attempt only. Concurrent operators cannot queue the same failure twice. */
+export async function retryFailedNotification(db: Db, id: number, attempts: number): Promise<boolean> {
+  const result = await db.execute(sql`
+    update notification_outbox set status = 'pending', next_attempt_at = now()
+    where id = ${id} and status = 'failed' and sent_at is null and attempts = ${attempts}
+    returning id`);
+  return result.rows.length === 1;
 }

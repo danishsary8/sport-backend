@@ -300,6 +300,7 @@ export async function markRefunded(tx: Tx, order: OrderRow, actor: string, note?
     .set({ ...(whole ? { paymentStatus: 'refunded' as const } : {}), needsRefund: false, updatedAt: sql`now()` })
     .where(eq(orders.id, order.id));
   await recordEvent(tx, { orderId: order.id, kind: 'payment', actor, note: note ? `Refunded: ${note}` : 'Refunded' });
+  if (whole && order.totalCents > 0) await enqueueOrderNotifications(tx, 'refund_recorded', order.id);
 }
 
 export async function clearRefundFlag(tx: Tx, order: OrderRow, actor: string, note: string): Promise<void> {

@@ -65,3 +65,12 @@ describe('notification templates', () => {
     expect(allCredit).not.toContain('original payment method');
   });
 });
+
+it.each(['email', 'telegram'] as const)('keeps refund updates bilingual and private on %s', (channel) => {
+  const message = render('refund_recorded', { ...notice, reason: 'internal note' }, channel, 'customer');
+  expect(message.text).toContain(notice.number);
+  expect(message.text).toContain('recorded a refund');
+  expect(message.text).toContain('សងប្រាក់');
+  expect(JSON.stringify(message)).not.toContain('internal note');
+  expect(JSON.stringify(message)).not.toContain(notice.contactPhone);
+});

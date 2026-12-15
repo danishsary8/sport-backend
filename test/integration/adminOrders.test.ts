@@ -176,11 +176,33 @@ describe('cancelling', () => {
 });
 
 describe('refunds, notes and cash at the counter', () => {
+  it('keeps a partial refund off the full order refund timeline', async () => {
+    const { body } = await placeGuestOrder(ctx.app, address, { variantId: jerseyM, qty: 1 });
+    await payOrder(ctx.app, body.payment!.tranId);
+    const orderNumber = body.order.number;
+    await q('update orders set needs_refund = true where number = $1', [orderNumber]);
+    const track = () => request(ctx.app).post('/v1/orders/track').send({ orderNumber, phone: '012345678' }).expect(200);
+    expect((await track()).body.order.refundStatus).toBeNull();
+    await act(admin, orderNumber, 'refunded', {}).expect(200);
+    expect((await track()).body.order.refundStatus).toBeNull();
+    const { rows } = await q("select id from notification_outbox where template = 'refund_recorded' and payload->>'number' = $1", [orderNumber]);
+    expect(rows).toHaveLength(0);
+  });
+
   it('marks a refund done and clears the flag', async () => {
     const { body } = await placeGuestOrder(ctx.app, address, { variantId: jerseyM, qty: 1 });
     await payOrder(ctx.app, body.payment!.tranId);
     await act(admin, body.order.number, 'cancel', { reason: 'Customer changed mind' }).expect(200);
+    const track = () => request(ctx.app).post('/v1/orders/track').send({ orderNumber: body.order.number, phone: '012345678' }).expect(200);
+    expect((await track()).body.order.refundStatus).toBe('pending');
+    await q("update orders set telegram_chat_id = '12345', contact_email = 'buyer@example.com' where number = $1", [body.order.number]);
     await act(admin, body.order.number, 'refunded', { note: 'Refunded in PayWay portal' }).expect(200);
+    await act(admin, body.order.number, 'refunded', {}).expect(409);
+    const tracked = await track();
+    expect(tracked.body.order.refundStatus).toBe('recorded');
+    const { rows } = await q("select recipient, payload from notification_outbox where template = 'refund_recorded' and payload->>'number' = $1", [body.order.number]);
+    expect(rows.map(row => row.recipient).sort()).toEqual(['12345', 'buyer@example.com']);
+    expect(JSON.stringify([tracked.body, rows])).not.toContain('PayWay portal');
     expect(await order(body.order.number)).toMatchObject({ payment_status: 'refunded', needs_refund: false });
   });
 

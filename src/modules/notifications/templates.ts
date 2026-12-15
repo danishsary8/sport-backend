@@ -1,4 +1,4 @@
-export type Template = 'order_placed' | 'payment_received' | 'status_changed' | 'needs_refund' | 'payment_unverified' | 'rma_requested' | 'rma_decided' | 'question_received' | 'low_stock' | 'back_in_stock';
+export type Template = 'refund_recorded' | 'order_placed' | 'payment_received' | 'status_changed' | 'needs_refund' | 'payment_unverified' | 'rma_requested' | 'rma_decided' | 'question_received' | 'low_stock' | 'back_in_stock';
 
 export interface OrderNotice {
   number: string;
@@ -131,6 +131,13 @@ export function render(template: Template, n: OrderNotice, channel: 'telegram' |
     case 'payment_unverified':
       subject = `⚠️ Check payment: ${n.number}`;
       lines = [`⚠️ Order ${n.number} expired but PayWay could not be reached to confirm it was unpaid.`, `Check ${usd(n.totalCents)} for this order in the PayWay portal; if it was paid, refund or contact the customer.`, `Contact: ${n.contactName} ${n.contactPhone} via ${n.contactChannel}`];
+      break;
+    case 'refund_recorded':
+      subject = `Refund recorded for order ${n.number}`;
+      lines = [
+        `We've recorded a refund for order ${n.number}. If you haven't received it, please contact us with your order number.`,
+        `យើងបានកត់ត្រាការសងប្រាក់ជូនអ្នកវិញសម្រាប់ការបញ្ជាទិញលេខ ${n.number}។ បើអ្នកមិនទាន់ទទួលបានប្រាក់ទេ សូមទាក់ទងមកយើង ហើយប្រាប់លេខបញ្ជាទិញរបស់អ្នក។`,
+      ];
       break;
     case 'needs_refund':
       subject = `🔴 URGENT refund needed: ${n.number}`;

@@ -38,6 +38,7 @@ export interface OrderView {
   number: string;
   status: string;
   paymentStatus: string;
+  refundStatus: 'pending' | 'recorded' | null;
   paymentUnderReview: boolean;
   paymentMethod: string;
   fulfillment: string;
@@ -93,6 +94,10 @@ export function orderView(
     number: order.number,
     status: order.status,
     paymentStatus: order.paymentStatus,
+    // Active orders can be flagged for partial returns or duplicate payments.
+    refundStatus: (order.status === 'cancelled' || order.status === 'expired') && order.totalCents > 0
+      ? order.paymentStatus === 'refunded' ? 'recorded' : order.paymentStatus === 'paid' && order.needsRefund ? 'pending' : null
+      : null,
     paymentUnderReview: paymentUnderReview(order),
     paymentMethod: order.paymentMethod,
     fulfillment: order.fulfillment,

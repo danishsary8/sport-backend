@@ -6,7 +6,7 @@ import { requireRole } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { DEFAULT_LOW_STOCK_UNITS } from '../../jobs/lowStock.js';
 import { assertBranchExists } from './branchAccess.js';
-import { cell } from './productsCsv.js';
+import { exportCsv } from './exportCsv.js';
 
 /**
  * What to reorder: sizes of active products at or under the low-stock line, with how fast they sell
@@ -19,10 +19,13 @@ const query = z.object({
   threshold: z.coerce.number().int().min(0).max(100).optional(),
   days: z.coerce.number().int().min(7).max(180).default(30),
   cover: z.coerce.number().int().min(7).max(180).default(30),
+  page: z.coerce.number().int().min(1).max(1000000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(1000).default(1000),
+  priority: z.enum(['all', 'out', 'soon', 'idle']).default('all'),
   format: z.enum(['json', 'csv']).default('json'),
 });
 
-export interface ReorderRow {
+type ReorderRow = {
   variantId: string;
   productId: string;
   name: string;
@@ -35,13 +38,12 @@ export interface ReorderRow {
   perDay: number;
   daysLeft: number | null;
   suggested: number;
-}
+};
 
-/** How many to order so stock lasts `cover` days and stays above the line; never negative. */
-export function suggestQty(available: number, sold: number, days: number, cover: number, threshold: number): number {
-  const perDay = sold / days;
-  const target = Math.ceil(perDay * cover) + threshold;
-  return Math.max(0, target - available, available <= threshold && sold === 0 ? threshold + 1 - available : 0);
+/** Use exact numeric demand before rounding up. Even idle sizes need one
+ * unit above the threshold. The same expression feeds totals and exports. */
+export function suggestQty(days: number, cover: number, threshold: number) {
+  return sql`greatest(0, greatest(1, ceil(sold::numeric * ${cover} / ${days})) + ${threshold} - available)::float8`;
 }
 
 export function adminReorderRouter(ctx: AppContext): Router {
@@ -58,7 +60,7 @@ export function adminReorderRouter(ctx: AppContext): Router {
     const threshold = q.threshold ?? (setting.rows[0]?.units || DEFAULT_LOW_STOCK_UNITS);
     const inBranch = (col: string) => (branch ? sql`and ${sql.raw(col)} = ${branch}` : sql``);
 
-    const rows = await db.execute<{ variant_id: string; product_id: string; name: string; slug: string; brand: string | null; size: string; sku: string; available: number; sold: number }>(sql`
+    const metrics = sql`
       with avail as (
         select s.variant_id, greatest(coalesce(sum(s.on_hand - s.reserved), 0), 0)::int as available
         from stock s where true ${inBranch('s.branch_id')} group by s.variant_id
@@ -67,46 +69,66 @@ export function adminReorderRouter(ctx: AppContext): Router {
         from stock_movements m
         where m.reason in ('order_commit', 'store_sale', 'order_cancel') and m.created_at >= now() - make_interval(days => ${q.days}::int) ${inBranch('m.branch_id')}
         group by m.variant_id
-      )
-      select v.id as variant_id, p.id as product_id, coalesce(p.name_i18n->>'en', p.slug) as name, p.slug, b.name as brand,
-        v.size_label as size, v.sku, coalesce(a.available, 0) as available, greatest(coalesce(sd.sold, 0), 0) as sold
-      from variants v
-      join products p on p.id = v.product_id and p.status = 'active'
-      left join brands b on b.id = p.brand_id
-      left join avail a on a.variant_id = v.id
-      left join sold sd on sd.variant_id = v.id
-      where v.status = 'active' and coalesce(a.available, 0) <= ${threshold}
-      order by coalesce(a.available, 0), greatest(coalesce(sd.sold, 0), 0) desc, name, v.size_sort
-      limit 1000`);
-
-    const items: ReorderRow[] = rows.rows.map((r) => {
-      const perDay = r.sold / q.days;
-      return {
-        variantId: r.variant_id,
-        productId: r.product_id,
-        name: r.name,
-        slug: r.slug,
-        brand: r.brand,
-        size: r.size,
-        sku: r.sku,
-        available: r.available,
-        sold: r.sold,
-        perDay: Math.round(perDay * 100) / 100,
-        daysLeft: perDay > 0 ? Math.floor(r.available / perDay) : null,
-        suggested: suggestQty(r.available, r.sold, q.days, q.cover, threshold),
-      };
-    });
-    // Fastest to run out first: sold-out sizes that sell, then by days left.
-    items.sort((a, b) => (a.daysLeft ?? Infinity) - (b.daysLeft ?? Infinity) || b.sold - a.sold);
-
+      ), sizes as (
+        select v.id as "variantId", p.id as "productId", coalesce(p.name_i18n->>'en', p.slug) as name, p.slug, b.name as brand,
+          v.size_label as size, v.size_sort, v.sku, coalesce(a.available, 0) as available, greatest(coalesce(sd.sold, 0), 0) as sold
+        from variants v
+        join products p on p.id = v.product_id and p.status = 'active'
+        left join brands b on b.id = p.brand_id
+        left join avail a on a.variant_id = v.id
+        left join sold sd on sd.variant_id = v.id
+        where v.status = 'active' and coalesce(a.available, 0) <= ${threshold}
+      ), metrics as (
+        select *, round(sold::numeric / ${q.days}, 2)::float8 as "perDay",
+          (available * ${q.days}) / nullif(sold, 0) as "daysLeft",
+          ${suggestQty(q.days, q.cover, threshold)} as suggested
+        from sizes
+      )`;
+    // Filter only after calculating demand. A unique tie-breaker keeps pages stable.
+    const order = sql`order by "daysLeft" nulls last, sold desc, available, name, size_sort, "variantId"`;
+    const columns = sql`"variantId", "productId", name, slug, brand, size, sku, available, sold, "perDay", "daysLeft", suggested`;
     if (q.format === 'csv') {
-      const lines = [['Product', 'Brand', 'Size', 'SKU', 'Available', `Sold (last ${q.days} days)`, 'Days left', 'Suggested order']];
-      for (const r of items) lines.push([r.name, r.brand ?? '', r.size, r.sku, String(r.available), String(r.sold), r.daysLeft === null ? '' : String(r.daysLeft), String(r.suggested)]);
-      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="sport-heaven-reorder-${branch ?? 'all-stores'}.csv"`);
-      return res.send('﻿' + lines.map((l) => l.map((v) => cell(v)).join(',')).join('\r\n') + '\r\n');
+      await exportCsv<ReorderRow>(db, res, {
+        query: sql`${metrics} select ${columns} from metrics ${order}`,
+        filename: `sport-heaven-reorder-${branch ?? 'all-stores'}.csv`,
+        header: ['Product', 'Brand', 'Size', 'SKU', 'Available', `Sold (last ${q.days} days)`, 'Days left', 'Suggested order'],
+        values: (r) => [r.name, r.brand ?? '', r.size, r.sku, String(r.available), String(r.sold), r.daysLeft === null ? '' : String(r.daysLeft), String(r.suggested)],
+      });
+      return;
     }
-    res.json({ items, threshold, days: q.days, cover: q.cover, branch: branch ?? null });
+
+    const priorities = {
+      all: sql`true`,
+      out: sql`available = 0`,
+      soon: sql`available > 0 and "daysLeft" <= 7`,
+      idle: sql`sold = 0`,
+    };
+    const selected = priorities[q.priority];
+    const result = await db.execute<{
+      items: ReorderRow[];
+      counts: Record<keyof typeof priorities, number>;
+      suggestedUnits: number;
+    }>(sql`
+      ${metrics}
+      select json_build_object(
+        'all', count(*),
+        'out', count(*) filter (where ${priorities.out}),
+        'soon', count(*) filter (where ${priorities.soon}),
+        'idle', count(*) filter (where ${priorities.idle})
+      ) as counts,
+      coalesce(sum(suggested) filter (where ${selected}), 0) as "suggestedUnits",
+      array_to_json(array(
+        select row_to_json(entry) from (
+          select ${columns} from metrics where ${selected} ${order}
+          limit ${q.pageSize} offset ${(q.page - 1) * q.pageSize}
+        ) entry
+      )) as items
+      from metrics`);
+    const summary = result.rows[0]!;
+    res.json({
+      ...summary, total: summary.counts[q.priority], page: q.page, pageSize: q.pageSize,
+      threshold, days: q.days, cover: q.cover, branch: branch ?? null,
+    });
   });
 
   return router;

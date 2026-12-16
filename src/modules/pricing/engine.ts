@@ -96,7 +96,9 @@ export function priceCart(input: PricingInput, lang: 'en' | 'km' = 'en'): Breakd
       promoMessage = km ? `ទិញថែម ${usd(promotion.minSubtotalCents - afterTeam)} ទៀត ទើបអាចប្រើលេខកូដ ${code} បាន` : `Spend ${usd(promotion.minSubtotalCents - afterTeam)} more to use ${code}`;
     } else if (promotion.type === 'free_shipping') {
       const methods = promotion.scope.methods;
-      if (delivery.fulfillment === 'delivery' && delivery.methodId && (!methods?.length || methods.includes(delivery.methodId))) {
+      if (delivery.fulfillment === 'delivery' && !delivery.rate) {
+        promoMessage = km ? 'សូមជ្រើសរើសវិធីដឹកជញ្ជូនដែលអាចប្រើបាន' : 'Choose an available delivery method';
+      } else if (delivery.fulfillment === 'delivery' && delivery.methodId && (!methods?.length || methods.includes(delivery.methodId))) {
         freeShippingPromo = true;
         promoApplied = true;
         promoMessage = null;
@@ -159,7 +161,7 @@ export function priceCart(input: PricingInput, lang: 'en' | 'km' = 'en'): Breakd
       goldFree =
         has(rules.loyalty.freeDelivery.fromTier) && delivery.methodId !== null && rules.loyalty.freeDelivery.methods.includes(delivery.methodId);
       const thresholdMet = delivery.rate.freeOverCents !== null && afterDiscounts >= delivery.rate.freeOverCents;
-      freeAnyway = goldFree || thresholdMet || afterDiscounts === 0;
+      freeAnyway = delivery.rate.feeCents === 0 || goldFree || thresholdMet || afterDiscounts === 0;
       if (freeAnyway || freeShippingPromo) {
         shipping = 0;
       } else {

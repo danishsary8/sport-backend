@@ -63,6 +63,17 @@ beforeEach(async () => {
 });
 
 describe('refunds', () => {
+  it('reverses the entire original award across two fractional refunds', async () => {
+    await q('update variants set price_cents = 3505 where id = $1', [v.jerseyM]);
+    const order = await deliveredOrder([{ variantId: v.jerseyM, qty: 2 }]);
+    expect((await q('select points_balance from loyalty_accounts')).rows[0].points_balance).toBe(701);
+    for (let i = 0; i < 2; i++) {
+      const res = await ask({ orderNumber: order.number, resolution: 'refund', items: [{ orderItemId: order.items[0].id, qty: 1, reason: 'Too small' }] }).expect(201);
+      await request(ctx.app).post(`/v1/admin/returns/${res.body.return.number}/decision`).set(bearer(admin)).send({ decision: 'approve' }).expect(200);
+    }
+    expect((await q('select points_balance, lifetime_spend_cents from loyalty_accounts')).rows[0]).toEqual({ points_balance: 0, lifetime_spend_cents: 0 });
+  });
+
   it('refunds exactly the paid share of a discounted line, and only flags the refund when approved', async () => {
     const order = await deliveredOrder([{ variantId: v.jerseyM, qty: 3 }], 3, 'CASTLE10');
     const item = order.items[0];

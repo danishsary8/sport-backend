@@ -99,7 +99,7 @@ async function rmaViews(db: Db | Tx, rows: RmaRequestRow[], lang: Lang): Promise
     let credit = 0;
     if (r.status === 'approved') credit = ledger.find((l) => l.rmaId === r.id)?.cents ?? 0;
     else if (r.status === 'requested' && r.resolution === 'store_credit') credit = r.refundCents;
-    else if (r.status === 'requested' && r.resolution === 'refund' && order) credit = await creditShareOf(db, order, r);
+    else if (r.status === 'requested' && r.resolution === 'refund' && order && order.creditCents > 0) credit = (await refundShares(db, order, r)).creditPaid;
     creditOf.set(r.id, credit);
   }
   return rows.map((r) => ({
@@ -294,16 +294,24 @@ export async function adminRma(db: Db, branchId: string | null, number: string, 
  * The part of a return's refund that was paid with store credit, in the order's credit : money ratio.
  * Worked out over all of the order's approved returns together, so their parts add up exactly.
  */
-async function creditShareOf(tx: Exec, order: OrderRow, rma: { id: string; refundCents: number }): Promise<number> {
-  if (order.creditCents <= 0) return 0;
+async function refundShares(tx: Exec, order: OrderRow, rma: { id: string; refundCents: number }) {
   const [prior] = await tx
     .select({ cents: sql<number>`coalesce(sum(${rmaRequests.refundCents}), 0)::int` })
     .from(rmaRequests)
     .where(and(eq(rmaRequests.orderId, order.id), eq(rmaRequests.status, 'approved'), ne(rmaRequests.resolution, 'size_exchange'), ne(rmaRequests.id, rma.id)));
   const paid = order.creditCents + order.totalCents;
-  const share = (cents: number) => Math.round((cents * order.creditCents) / paid);
+  // Round positive half cents up without losing precision on large orders.
+  const share = (cents: number) => paid > 0
+    ? Number((2n * BigInt(cents) * BigInt(order.creditCents) + BigInt(paid)) / (2n * BigInt(paid)))
+    : 0;
   const before = prior?.cents ?? 0;
-  return Math.min(rma.refundCents, share(before + rma.refundCents) - share(before));
+  const creditBefore = share(before);
+  const creditPaid = share(before + rma.refundCents) - creditBefore;
+  // Credit may also cover shipping. Never deduct spend earned on a different order.
+  const eligible = Math.max(0, order.totalCents - order.shippingCents);
+  const spendBefore = Math.min(eligible, before - creditBefore);
+  const spendAfter = Math.min(eligible, spendBefore + rma.refundCents - creditPaid);
+  return { creditPaid, eligible, spendBefore, spendAfter };
 }
 
 /**
@@ -363,16 +371,18 @@ export async function decideRma(
         if (exchangeAllocs.length) await commitAllocations(tx, exchangeAllocs, rma.number, 'exchange_commit');
       } else {
         // Paid with store credit vs money: points and spend were only earned on the money part.
-        const creditPaid = await creditShareOf(tx, order, rma);
-        const moneyPaid = rma.refundCents - creditPaid;
-        if (order.userId && moneyPaid > 0) {
+        const { creditPaid, eligible, spendBefore, spendAfter } = await refundShares(tx, order, rma);
+        if (order.userId && spendAfter > spendBefore) {
           const [earned] = await tx
-            .select({ id: loyaltyLedger.id })
+            .select({ delta: loyaltyLedger.delta })
             .from(loyaltyLedger)
             .where(and(eq(loyaltyLedger.orderId, order.id), eq(loyaltyLedger.reason, 'order_paid')));
           if (earned) {
             const rules = (await loadRules(tx)).loyalty;
-            await reverseLoyalty(tx, order.userId, Math.floor((moneyPaid * rules.pointsPerUsd) / 100), moneyPaid, 'rma_reversal', order.id, rules, `Return ${rma.number}`);
+            // Split the recorded award cumulatively so the last refund takes the rounding
+            // remainder, even if the earning rate changed after payment.
+            const pointsAt = (spend: number) => Number(BigInt(earned.delta) * BigInt(spend) / BigInt(eligible));
+            await reverseLoyalty(tx, order.userId, pointsAt(spendAfter) - pointsAt(spendBefore), spendAfter - spendBefore, 'rma_reversal', order.id, rules, `Return ${rma.number}`);
           }
         }
         const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;

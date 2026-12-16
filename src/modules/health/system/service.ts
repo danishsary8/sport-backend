@@ -1,22 +1,18 @@
+import { buildLatencyTrendSeries, calculateAvailabilityPercent, formatUptimeDuration, sanitizeMetricsLimit, summarizeLatencyMetrics } from './metrics.js';
 import type { Pool } from 'pg';
 import {
   buildHourlyAverageLatencySeries,
   buildHourlyLatencyHistogram,
-  buildLatencyTrendSeries,
   buildUptime24hSeries,
-  calculateAvailabilityPercent,
   DEFAULT_LATENCY_ALERT_THRESHOLD_MS,
   DEFAULT_METRICS_LIMIT,
   evaluateLatencyAlert,
-  formatUptimeDuration,
   MAX_METRICS_LIMIT,
   sanitizeLatencyThresholdMs,
-  sanitizeMetricsLimit,
-  summarizeLatencyMetrics,
   type HealthCheckSample,
   type SystemHealthMetricsResponse,
   type SystemHealthSnapshot,
-} from './types.js';
+} from '../../../contracts/health.js';
 
 export interface ProbeResult {
   connected: boolean;

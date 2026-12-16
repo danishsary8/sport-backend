@@ -235,3 +235,9 @@ recognizes the existing system event text for return approvals, paid cancellatio
 late payments, recorded refunds and clearances. Preserve these formats when changing
 event writers. Unknown payment amounts and duplicate-payment investigations are
 outside these figures. Review those separately in the order queue.
+
+### Admin health metrics
+
+`src/contracts/health.ts` owns the snapshot and metrics response types plus browser-safe calculations used by charts, exports and the service. Keep it free of server imports. Server-only aggregation lives in `src/modules/health/system/metrics.ts`. Dashboard preferences and anomaly display logic belong to the storefront.
+
+For a contract change, check out both repositories side by side on matching branches. Run `npm run health:sync` in sport-heaven and commit its generated module. Frontend integration CI checks parity against the selected backend commit. Merge the backend first.

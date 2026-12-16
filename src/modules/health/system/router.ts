@@ -10,7 +10,7 @@ import {
   DEFAULT_LATENCY_ALERT_THRESHOLD_MS,
   getRecentConnectionAttemptLogs,
   sanitizeLatencyThresholdMs,
-} from './types.js';
+} from '../../../contracts/health.js';
 
 /** Admin-only monitoring. The public probes stay at GET /health and GET /ready (no details). */
 export function systemHealthRouter(ctx: AppContext): Router {

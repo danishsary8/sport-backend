@@ -70,8 +70,10 @@ describe('admin sales reports', () => {
     await q("insert into rma_requests (number, order_id, user_id, resolution, status, refund_cents, decided_at) values ('RMA-TEST-REP1', $1, $2, 'refund', 'approved', 1500, now())", [orderId, userId]);
     try {
       const mine = await get(`/reports/sales?from=${today()}&to=${today()}&branch=${supplied[0]}`).expect(200);
+      expect(mine.body.refundActivity).toMatchObject({ approvedCents: 1500, unmatchedReturns: 1, recordedCents: 0, pendingCents: 0 });
       expect(mine.body.totals.refundedCents).toBe(1500);
       const elsewhere = await get(`/reports/sales?from=${today()}&to=${today()}&branch=${other}`).expect(200);
+      expect(elsewhere.body.refundActivity).toMatchObject({ approvedCents: 0, unmatchedReturns: 0 });
       expect(elsewhere.body.totals.orders).toBe(0);
       expect(elsewhere.body.totals).toMatchObject({ refunds: 0, refundedCents: 0 });
     } finally {
@@ -89,4 +91,48 @@ describe('admin sales reports', () => {
     const p = await get(`/reports/sales.csv?type=products&from=${today()}&to=${today()}`).expect(200);
     expect(p.text).toContain(JERSEY);
   });
+});
+
+it('separates return approval, credit and cash and dates a refund by its recording', async () => {
+  const id = (await q('select id from orders where number = $1', [orderNumber])).rows[0].id;
+  const user = (await q("select id from users where firebase_uid = 'rep-admin'")).rows[0].id;
+  const report = async (day = today()) => (await get(`/reports/sales?from=${day}&to=${day}`).expect(200)).body.refundActivity;
+  await q(`insert into rma_requests (number, order_id, user_id, resolution, status, refund_cents, decided_at)
+    values ('RMA-TEST-MIX', $1, $2, 'refund', 'approved', 1500, '2020-01-01 18:00:00+00')`, [id, user]);
+  await q(`insert into store_credit_ledger(user_id, delta_cents, reason, rma_id, created_at)
+    select $1, 500, 'rma', id, decided_at from rma_requests where number = 'RMA-TEST-MIX'`, [user]);
+  await q(`insert into order_events(order_id, kind, actor, note, created_at)
+    values ($1, 'flag', 'system', 'Needs refund: return RMA-TEST-MIX approved ($10.00)', '2020-01-01 18:00:00+00')`, [id]);
+  await q('update orders set needs_refund = true where id = $1', [id]);
+  expect(await report('2020-01-02')).toMatchObject({ approvedCents: 1500, pendingCents: 1000, recordedCents: 0, creditCents: 500 });
+  await request(ctx.app).post(`/v1/admin/orders/${orderNumber}/refunded`).set(bearer(admin)).send({}).expect(200);
+  expect(await report('2020-01-02')).toMatchObject({ pendingCents: 0, recordedCents: 0 });
+  expect(await report()).toMatchObject({ approvedCents: 0, recordedCents: 1000, creditCents: 0 });
+});
+
+it('includes full cancellations and keeps a cleared flag out of recorded money', async () => {
+  const report = async () => (await get(`/reports/sales?from=${today()}&to=${today()}`).expect(200)).body.refundActivity;
+  const before = await report();
+  for (const action of ['clear-refund-flag', 'refunded']) {
+    const { body } = await placeGuestOrder(ctx.app, await phnomPenhAddress(database), { variantId: await variantId(database, JERSEY), qty: 1 });
+    await payOrder(ctx.app, body.payment!.tranId);
+    const base = `/v1/admin/orders/${body.order.number}`;
+    await request(ctx.app).post(base + '/cancel').set(bearer(admin)).send({ reason: 'Changed mind' }).expect(200);
+    const amount = body.order.pricing.totalCents;
+    expect((await report()).pendingCents).toBe(before.pendingCents + amount);
+    await request(ctx.app).post(base + '/' + action).set(bearer(admin)).send({ note: 'Checked' }).expect(200);
+    expect(await report()).toMatchObject({ pendingCents: before.pendingCents, recordedCents: before.recordedCents + (action === 'refunded' ? amount : 0) });
+  }
+});
+
+it('counts restored order credit separately from a late payment and ignores goodwill credit', async () => {
+  const user = (await q("select id from users where firebase_uid = 'rep-admin'")).rows[0].id;
+  const { body } = await placeGuestOrder(ctx.app, await phnomPenhAddress(database), { variantId: await variantId(database, JERSEY), qty: 1 });
+  const id = (await q("update orders set status = 'expired', payment_status = 'paid', needs_refund = true where number = $1 returning id", [body.order.number])).rows[0].id;
+  await q(`insert into store_credit_ledger(user_id, delta_cents, reason, order_id, created_at)
+    values ($1, 700, 'order_restore', $2, '2021-05-01 12:00:00+00'), ($1, 900, 'admin', null, '2021-05-01 12:00:00+00')`, [user, id]);
+  await q(`insert into order_events(order_id, kind, actor, note, created_at)
+    values ($1, 'flag', 'system', 'Needs refund: paid after the order expired; the items are no longer in stock', '2021-05-01 12:00:00+00')`, [id]);
+  const report = await get('/reports/sales?from=2021-05-01&to=2021-05-01').expect(200);
+  expect(report.body.refundActivity).toMatchObject({ creditCents: 700, approvedCents: 0, pendingCents: body.order.pricing.totalCents });
 });

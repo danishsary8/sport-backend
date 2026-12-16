@@ -1,3 +1,4 @@
+import { refundActivity } from './refundActivity.js';
 import { sql } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
@@ -45,12 +46,8 @@ export function adminReportsRouter(ctx: AppContext): Router {
     const itemBranch = branch
       ? sql`and (exists (select 1 from order_item_allocations a where a.order_item_id = oi.id and a.branch_id = ${branch}) or o.pickup_branch_id = ${branch})`
       : sql``;
-    // A return counts for a store the same way its order does: the store supplied it or it was picked up there.
-    const refundBranch = branch
-      ? sql`and exists (select 1 from orders o where o.id = r.order_id ${orderBranch})`
-      : sql``;
     const sold = sql`o.payment_status = 'paid' and o.status not in ('cancelled', 'expired') and o.paid_at >= ${start} and o.paid_at < ${end}`;
-    return { sold: sql`${sold} ${orderBranch}`, soldItems: sql`${sold} ${itemBranch}`, refundBranch, from, to };
+    return { sold: sql`${sold} ${orderBranch}`, soldItems: sql`${sold} ${itemBranch}`, orderBranch, start, end, from, to };
   };
 
   router.get('/admin/reports/sales', ...admin, validate({ query: rangeQuery }), async (req, res) => {
@@ -63,12 +60,7 @@ export function adminReportsRouter(ctx: AppContext): Router {
           coalesce(sum((select sum(qty) from order_items i where i.order_id = o.id)), 0)::int as units,
           count(distinct coalesce(o.user_id::text, o.contact_phone_e164))::int as customers
         from orders o where ${f.sold}`),
-      db.execute<{ n: number; cents: number }>(sql`
-        select count(*)::int as n, coalesce(sum(r.refund_cents), 0)::int as cents from rma_requests r
-        where r.status = 'approved' and r.refund_cents > 0
-          and coalesce(r.decided_at, r.created_at) >= (${f.from}::date::timestamp at time zone 'Asia/Phnom_Penh')
-          and coalesce(r.decided_at, r.created_at) < ((${f.to}::date + 1)::timestamp at time zone 'Asia/Phnom_Penh')
-          ${f.refundBranch}`),
+      refundActivity(db, f),
       db.execute<{ date: string; orders: number; revenue: number }>(sql`
         select to_char(d, 'YYYY-MM-DD') as date, count(o.id)::int as orders, coalesce(sum(o.total_cents), 0)::int as revenue
         from generate_series(${f.from}::date, ${f.to}::date, interval '1 day') d
@@ -100,6 +92,7 @@ export function adminReportsRouter(ctx: AppContext): Router {
     res.json({
       from: f.from,
       to: f.to,
+      refundActivity: refunds,
       totals: {
         orders: t.orders,
         revenueCents: t.revenue,
@@ -109,8 +102,9 @@ export function adminReportsRouter(ctx: AppContext): Router {
         units: t.units,
         customers: t.customers,
         averageOrderCents: t.orders ? Math.round(t.revenue / t.orders) : 0,
-        refunds: refunds.rows[0]?.n ?? 0,
-        refundedCents: refunds.rows[0]?.cents ?? 0,
+        // Preserve the legacy approval totals for older dashboards.
+        refunds: refunds.approvedReturns,
+        refundedCents: refunds.approvedCents,
       },
       days: series.rows.map((r) => ({ date: r.date, orders: r.orders, revenueCents: r.revenue })),
       byBranch: byBranch.rows.map((r) => ({ id: r.branch_id, name: r.name, units: r.units, revenueCents: r.revenue })),

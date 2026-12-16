@@ -208,3 +208,28 @@ docker build -t sport-backend .
 docker run --env-file .env sport-backend node dist/db/migrate.js   # migrations
 docker run --env-file .env -p 3000:3000 sport-backend
 ```
+
+### Sales report refund activity
+
+`GET /v1/admin/reports/sales` includes `refundActivity`. All amounts are USD cents.
+The store filter follows order allocations and pickup location. Shared orders can
+appear in more than one store. Dates are inclusive Phnom Penh calendar days.
+
+- `approvedReturns` and `approvedCents` cover positive-value returns approved in the
+  period, including credit. Legacy `totals.refunds` and `totals.refundedCents` remain
+  aliases for these approval measures.
+- `pendingCents` is money still outstanding now from obligations raised in the period.
+  It changes when staff resolve a flag.
+- `recordedCents` counts money marked refunded by staff during the period, including
+  earlier obligations. This is an operational record, without bank verification.
+- `creditCents` sums current ledger entries for return credit and restored order credit
+  posted in the period. Goodwill adjustments are excluded.
+- `unmatchedReturns` counts monetary returns approved in the period without sufficient
+  event history to classify. These amounts stay out of both monetary measures.
+
+The measures overlap. Never add them together. The order-level refund action closes
+all outstanding flags up to that event. Clearing a flag records no payout. The query
+recognizes the existing system event text for return approvals, paid cancellations,
+late payments, recorded refunds and clearances. Preserve these formats when changing
+event writers. Unknown payment amounts and duplicate-payment investigations are
+outside these figures. Review those separately in the order queue.

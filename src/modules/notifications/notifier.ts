@@ -5,6 +5,7 @@ export interface OutgoingMessage {
   subject: string;
   text: string;
   html?: string;
+  deliveryKey?: string;
 }
 
 export interface Notifier {
@@ -37,12 +38,27 @@ export class FakeNotifier implements Notifier {
   }
 }
 
+export class DeliveryUncertain extends Error {
+  constructor() {
+    super('Delivery uncertain. Verify with provider before retrying.');
+  }
+}
+
 export async function postJson(fetchImpl: typeof fetch, url: string, body: unknown, headers: Record<string, string> = {}): Promise<void> {
-  const res = await fetchImpl(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...headers },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(10_000),
-  });
+  let res: Response;
+  try {
+    res = await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    // A transport failure can happen after the provider has accepted the request.
+    throw new DeliveryUncertain();
+  }
+  // The HTTP result remains authoritative even if releasing the body fails.
+  try { await res.body?.cancel(); } catch { /* already closed */ }
+  if (res.status >= 500 || res.status === 408) throw new DeliveryUncertain();
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
 }

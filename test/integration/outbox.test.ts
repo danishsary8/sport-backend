@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '../../src/db/client.js';
-import { FakeNotifier } from '../../src/modules/notifications/notifier.js';
+import { DeliveryUncertain, FakeNotifier } from '../../src/modules/notifications/notifier.js';
 import { enqueueOrderNotifications, processOutbox, retryFailedNotification } from '../../src/modules/notifications/outbox.js';
 import { withCatalog } from '../helpers/catalog.js';
 import { closeTestDb, testDb } from '../helpers/db.js';
@@ -109,4 +109,35 @@ describe('notification outbox', () => {
     await Promise.all([processOutbox(database.db, { telegram, email }, new Date()), processOutbox(database.db, { telegram, email }, new Date())]);
     expect(telegram.sent.length + email.sent.length).toBe(2);
   });
+});
+
+it('holds an accepted message for review if recording success fails', async () => {
+  await enqueueOrderNotifications(database.db, 'status_changed', orderId);
+  const email = new FakeNotifier('email');
+  const channels = { email, telegram: new FakeNotifier('telegram') };
+  const now = new Date();
+  const update = vi.spyOn(database.db, 'update').mockImplementationOnce(() => { throw new Error('database offline'); });
+  try {
+    await expect(processOutbox(database.db, channels, now)).rejects.toThrow('database offline');
+  } finally {
+    update.mockRestore();
+  }
+  expect(email.sent).toHaveLength(1);
+  await processOutbox(database.db, channels, new Date(now.getTime() + 600_000));
+  expect(email.sent).toHaveLength(1);
+  expect((await rows())[0]).toMatchObject({ status: 'failed', attempts: 1, last_error: 'Delivery uncertain. Verify with provider before retrying.' });
+});
+
+it('requires explicit verification for an uncertain delivery and reuses the delivery key', async () => {
+  await enqueueOrderNotifications(database.db, 'status_changed', orderId);
+  const email = new FakeNotifier('email');
+  const send = vi.spyOn(email, 'send').mockRejectedValueOnce(new DeliveryUncertain());
+  const channels = { email, telegram: new FakeNotifier('telegram') };
+  const { id } = (await q('select id from notification_outbox')).rows[0];
+  await processOutbox(database.db, channels, new Date());
+  expect(await retryFailedNotification(database.db, Number(id), 1)).toBe(false);
+  expect(await retryFailedNotification(database.db, Number(id), 1, true)).toBe(true);
+  await processOutbox(database.db, channels, new Date(Date.now() + 1000));
+  expect(send.mock.calls.map(([m]) => m.deliveryKey)).toEqual([`sport-outbox-${id}`, `sport-outbox-${id}`]);
+  expect((await rows())[0]).toMatchObject({ status: 'sent', attempts: 2, last_error: null });
 });

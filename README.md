@@ -161,6 +161,15 @@ npm test
 | `npm run contracts:openapi` | Regenerate `docs/api/openapi.json` |
 | `npm run loadtest` | 50 concurrent checkouts for 10 units → exactly 10 orders |
 
+### Database tooling updates
+
+Drizzle Kit 0.31.11 still installs a legacy TypeScript loader. The override in
+`package.json` pins only that loader's copy of esbuild to 0.25.12 to address
+[GHSA-67mh-4wv8-2f99](https://github.com/advisories/GHSA-67mh-4wv8-2f99).
+Revisit the pin when updating Drizzle Kit. Remove it once the upstream dependency
+tree is clean, then verify with `npm ci`, `npm audit` and `npm run db:generate`.
+With an unchanged schema, generation should leave `drizzle/` untouched.
+
 ## Project layout
 
 ```

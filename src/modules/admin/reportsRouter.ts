@@ -46,26 +46,53 @@ export function adminReportsRouter(ctx: AppContext): Router {
     const itemBranch = branch
       ? sql`and (exists (select 1 from order_item_allocations a where a.order_item_id = oi.id and a.branch_id = ${branch}) or o.pickup_branch_id = ${branch})`
       : sql``;
-    const sold = sql`o.payment_status = 'paid' and o.status not in ('cancelled', 'expired') and o.paid_at >= ${start} and o.paid_at < ${end}`;
-    return { sold: sql`${sold} ${orderBranch}`, soldItems: sql`${sold} ${itemBranch}`, orderBranch, start, end, from, to };
+    const paid = sql`o.payment_status = 'paid' and o.status not in ('cancelled', 'expired')`;
+    const sold = sql`${paid} and o.paid_at >= ${start} and o.paid_at < ${end}`;
+    return { paid, sold: sql`${sold} ${orderBranch}`, soldItems: sql`${sold} ${itemBranch}`, orderBranch, start, end, from, to };
   };
 
   router.get('/admin/reports/sales', ...admin, validate({ query: rangeQuery }), async (req, res) => {
     const f = filters(req.query as unknown as Range);
     const items = sql`orders o join order_items oi on oi.order_id = o.id join variants v on v.id = oi.variant_id join products p on p.id = v.product_id`;
     const [totals, refunds, series, byBranch, byMethod, byCategory, byBrand, top] = await Promise.all([
-      db.execute<{ orders: number; revenue: number; merchandise: number; discount: number; shipping: number; units: number; customers: number }>(sql`
+      db.execute<{ orders: number; revenue: number; merchandise: number; discount: number; shipping: number; units: number; customers: number;
+        previous: number; retained: number; repeat_buyers: number; repeat_revenue: number;
+        credit: number; returns: number;
+      }>(sql`
+        with sales as (
+          select o.id, o.total_cents, o.merchandise_cents, o.discount_cents, o.shipping_cents, o.credit_cents,
+            coalesce(o.user_id::text, o.contact_phone_e164) as buyer
+          from orders o where ${f.sold}
+        ), buyers as (
+          select buyer, count(*) as purchases, sum(total_cents) as spent
+          from sales where buyer is not null group by buyer
+        ), prior as (
+          select distinct coalesce(o.user_id::text, o.contact_phone_e164) as buyer
+          from orders o where ${f.paid} ${f.orderBranch}
+            and o.paid_at >= ${f.start} - (${f.end} - ${f.start}) and o.paid_at < ${f.start}
+        )
         select count(*)::int as orders, coalesce(sum(o.total_cents), 0)::int as revenue, coalesce(sum(o.merchandise_cents), 0)::int as merchandise,
           coalesce(sum(o.discount_cents), 0)::int as discount, coalesce(sum(o.shipping_cents), 0)::int as shipping,
           coalesce(sum((select sum(qty) from order_items i where i.order_id = o.id)), 0)::int as units,
-          count(distinct coalesce(o.user_id::text, o.contact_phone_e164))::int as customers
-        from orders o where ${f.sold}`),
+          (select count(*)::int from buyers) as customers,
+          (select count(buyer)::int from prior) as previous,
+          (select count(*)::int from prior join buyers using (buyer)) as retained,
+          (select count(*)::int from buyers where purchases > 1) as repeat_buyers,
+          (select coalesce(sum(spent), 0)::float8 from buyers where purchases > 1) as repeat_revenue,
+          coalesce(sum(o.credit_cents), 0)::float8 as credit,
+          (select coalesce(sum(r.refund_cents), 0)::float8 from rma_requests r join sales s on s.id = r.order_id
+            where r.status = 'approved' and r.refund_cents > 0) as returns
+        from sales o`),
       refundActivity(db, f),
       db.execute<{ date: string; orders: number; revenue: number }>(sql`
-        select to_char(d, 'YYYY-MM-DD') as date, count(o.id)::int as orders, coalesce(sum(o.total_cents), 0)::int as revenue
-        from generate_series(${f.from}::date, ${f.to}::date, interval '1 day') d
-        left join orders o on ${f.sold} and o.paid_at >= (d::date::timestamp at time zone 'Asia/Phnom_Penh') and o.paid_at < ((d::date + 1)::timestamp at time zone 'Asia/Phnom_Penh')
-        group by d order by d`),
+        with daily as (
+          select (o.paid_at at time zone 'Asia/Phnom_Penh')::date as day,
+            count(*)::int as orders, sum(o.total_cents)::int as revenue
+          from orders o where ${f.sold} group by 1
+        )
+        select to_char(d, 'YYYY-MM-DD') as date, coalesce(orders, 0) as orders, coalesce(revenue, 0) as revenue
+        from generate_series(${f.from}::date::timestamp, ${f.to}::date::timestamp, interval '1 day') d
+        left join daily on day = d::date order by d`),
       // Each line's takings are split across the stores that supplied it, by quantity.
       db.execute<{ branch_id: string; name: string; units: number; revenue: number }>(sql`
         select a.branch_id, coalesce(b.short_name, a.branch_id) as name, sum(a.qty)::int as units,
@@ -93,6 +120,14 @@ export function adminReportsRouter(ctx: AppContext): Router {
       from: f.from,
       to: f.to,
       refundActivity: refunds,
+      purchasing: {
+        previousCustomers: t.previous,
+        retainedCustomers: t.retained,
+        repeatCustomers: t.repeat_buyers,
+        repeatRevenueCents: t.repeat_revenue,
+      },
+      // Attribute returns to the original sale, regardless of approval date.
+      adjustments: { creditSpentCents: t.credit, approvedReturnsCents: t.returns },
       totals: {
         orders: t.orders,
         revenueCents: t.revenue,

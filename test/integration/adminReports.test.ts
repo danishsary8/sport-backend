@@ -72,9 +72,11 @@ describe('admin sales reports', () => {
       const mine = await get(`/reports/sales?from=${today()}&to=${today()}&branch=${supplied[0]}`).expect(200);
       expect(mine.body.refundActivity).toMatchObject({ approvedCents: 1500, unmatchedReturns: 1, recordedCents: 0, pendingCents: 0 });
       expect(mine.body.totals.refundedCents).toBe(1500);
+      expect(mine.body.adjustments).toEqual({ creditSpentCents: 0, approvedReturnsCents: 1500 });
       const elsewhere = await get(`/reports/sales?from=${today()}&to=${today()}&branch=${other}`).expect(200);
       expect(elsewhere.body.refundActivity).toMatchObject({ approvedCents: 0, unmatchedReturns: 0 });
       expect(elsewhere.body.totals.orders).toBe(0);
+      expect(elsewhere.body.adjustments.approvedReturnsCents).toBe(0);
       expect(elsewhere.body.totals).toMatchObject({ refunds: 0, refundedCents: 0 });
     } finally {
       await q("delete from rma_requests where number = 'RMA-TEST-REP1'");
@@ -135,4 +137,21 @@ it('counts restored order credit separately from a late payment and ignores good
     values ($1, 'flag', 'system', 'Needs refund: paid after the order expired; the items are no longer in stock', '2021-05-01 12:00:00+00')`, [id]);
   const report = await get('/reports/sales?from=2021-05-01&to=2021-05-01').expect(200);
   expect(report.body.refundActivity).toMatchObject({ creditCents: 700, approvedCents: 0, pendingCents: body.order.pricing.totalCents });
+});
+
+it('compares distinct buyers across adjacent Phnom Penh days and sums repeat takings', async () => {
+  let repeatRevenueCents = 0;
+  for (const hour of [16, 17, 18]) {
+    const { body } = await placeGuestOrder(ctx.app, await phnomPenhAddress(database), { variantId: await variantId(database, JERSEY), qty: 1 });
+    await payOrder(ctx.app, body.payment!.tranId);
+    await q('update orders set paid_at = $1 where number = $2', [`2022-01-01 ${hour}:00:00+00`, body.order.number]);
+    if (hour >= 17) repeatRevenueCents += body.order.pricing.totalCents;
+  }
+  const path = '/reports/sales?from=2022-01-02&to=2022-01-02';
+  const report = (await get(path).expect(200)).body;
+  expect(report.purchasing).toEqual({ previousCustomers: 1, retainedCustomers: 1, repeatCustomers: 1, repeatRevenueCents });
+  expect(report.days).toEqual([{ date: '2022-01-02', orders: 2, revenueCents: repeatRevenueCents }]);
+  expect((await get(path + '&branch=absent').expect(200)).body.purchasing).toEqual({
+    previousCustomers: 0, retainedCustomers: 0, repeatCustomers: 0, repeatRevenueCents: 0,
+  });
 });

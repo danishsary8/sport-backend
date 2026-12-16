@@ -1,3 +1,4 @@
+import { refundSummary } from './refundActivity.js';
 import { and, eq, sql } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
@@ -44,14 +45,21 @@ export function adminCustomersRouter(ctx: AppContext): Router {
     const phone = u.phoneE164;
     // The customer's own orders, plus guest orders with their verified phone.
     const mine = phone ? sql`(o.user_id = ${u.id} or (o.user_id is null and o.contact_phone_e164 = ${phone}))` : sql`o.user_id = ${u.id}`;
+    const refunds = refundSummary({
+      start: sql`'-infinity'::timestamptz`,
+      end: sql`'infinity'::timestamptz`,
+      orderBranch: sql`and ${mine}`,
+    });
     const [stats, orders, loyalty, ledger, returns, addresses, wishlist, notes] = await Promise.all([
-      db.execute<{ orders: number; paid_orders: number; spend: number; refunded: number; first_at: Date | null; last_at: Date | null }>(sql`
-        select count(*)::int as orders,
-          count(*) filter (where payment_status = 'paid')::int as paid_orders,
-          coalesce(sum(total_cents) filter (where payment_status = 'paid'), 0)::int as spend,
-          coalesce(sum(total_cents) filter (where payment_status = 'refunded'), 0)::int as refunded,
-          min(created_at) as first_at, max(created_at) as last_at
-        from orders o where ${mine}`),
+      db.execute<{ orders: number; paid_orders: number; spend: string; refunded: string; partial_recorded: string; credit: string; first_at: Date | null; last_at: Date | null }>(sql`
+        select totals.*, refunds.partial_recorded, refunds.credit from (
+          select count(*)::int as orders,
+            count(*) filter (where payment_status = 'paid')::int as paid_orders,
+            coalesce(sum(total_cents) filter (where payment_status = 'paid'), 0) as spend,
+            coalesce(sum(total_cents) filter (where payment_status = 'refunded'), 0) as refunded,
+            min(created_at) as first_at, max(created_at) as last_at
+          from orders o where ${mine}
+        ) totals cross join (${refunds}) refunds`),
       db.execute<{ number: string; status: string; payment_status: string; payment_method: string; fulfillment: string; total_cents: number; items: number; created_at: Date; guest: boolean }>(sql`
         select o.number, o.status, o.payment_status, o.payment_method, o.fulfillment, o.total_cents, o.created_at,
           (o.user_id is null) as guest,
@@ -78,15 +86,23 @@ export function adminCustomersRouter(ctx: AppContext): Router {
         where n.user_id = ${u.id} order by n.pinned desc, n.created_at desc`),
     ]);
     const s = stats.rows[0]!;
+    const spend = Number(s.spend);
+    const gross = spend + Number(s.refunded);
+    const refunded = Number(s.refunded) + Number(s.partial_recorded);
+    const credit = Number(s.credit);
+    if (![gross, refunded, credit].every(Number.isSafeInteger)) throw new RangeError('Customer total exceeds safe cents');
     const l = loyalty.rows[0];
     res.json({
       user: toUserView(u),
       stats: {
         orders: s.orders,
         paidOrders: s.paid_orders,
-        spendCents: s.spend,
-        refundedCents: s.refunded,
-        averageCents: s.paid_orders ? Math.round(s.spend / s.paid_orders) : 0,
+        spendCents: spend,
+        grossPaymentCents: gross,
+        refundedCents: refunded,
+        netPaymentCents: gross - refunded,
+        creditIssuedCents: credit,
+        averageCents: s.paid_orders ? Math.round(spend / s.paid_orders) : 0,
         firstOrderAt: s.first_at ? new Date(s.first_at).toISOString() : null,
         lastOrderAt: s.last_at ? new Date(s.last_at).toISOString() : null,
         wishlist: wishlist.rows[0]?.n ?? 0,

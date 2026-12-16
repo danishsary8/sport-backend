@@ -96,6 +96,8 @@ describe('admin sales reports', () => {
 it('separates return approval, credit and cash and dates a refund by its recording', async () => {
   const id = (await q('select id from orders where number = $1', [orderNumber])).rows[0].id;
   const user = (await q("select id from users where firebase_uid = 'rep-admin'")).rows[0].id;
+  await q('update orders set user_id=$1 where id=$2', [user, id]);
+  const profile = async () => (await get('/customers/' + user).expect(200)).body.stats;
   const report = async (day = today()) => (await get(`/reports/sales?from=${day}&to=${day}`).expect(200)).body.refundActivity;
   await q(`insert into rma_requests (number, order_id, user_id, resolution, status, refund_cents, decided_at)
     values ('RMA-TEST-MIX', $1, $2, 'refund', 'approved', 1500, '2020-01-01 18:00:00+00')`, [id, user]);
@@ -105,8 +107,10 @@ it('separates return approval, credit and cash and dates a refund by its recordi
     values ($1, 'flag', 'system', 'Needs refund: return RMA-TEST-MIX approved ($10.00)', '2020-01-01 18:00:00+00')`, [id]);
   await q('update orders set needs_refund = true where id = $1', [id]);
   expect(await report('2020-01-02')).toMatchObject({ approvedCents: 1500, pendingCents: 1000, recordedCents: 0, creditCents: 500 });
+  expect(await profile()).toMatchObject({ refundedCents: 0, creditIssuedCents: 500 });
   await request(ctx.app).post(`/v1/admin/orders/${orderNumber}/refunded`).set(bearer(admin)).send({}).expect(200);
   expect(await report('2020-01-02')).toMatchObject({ pendingCents: 0, recordedCents: 0 });
+  expect(await profile()).toMatchObject({ grossPaymentCents: totalCents, refundedCents: 1000, netPaymentCents: totalCents - 1000, creditIssuedCents: 500 });
   expect(await report()).toMatchObject({ approvedCents: 0, recordedCents: 1000, creditCents: 0 });
 });
 
@@ -116,11 +120,21 @@ it('includes full cancellations and keeps a cleared flag out of recorded money',
   for (const action of ['clear-refund-flag', 'refunded']) {
     const { body } = await placeGuestOrder(ctx.app, await phnomPenhAddress(database), { variantId: await variantId(database, JERSEY), qty: 1 });
     await payOrder(ctx.app, body.payment!.tranId);
+    const user = (await q("select id from users where firebase_uid = 'rep-staff'")).rows[0].id;
+    await q('update orders set user_id=$1 where number=$2', [user, body.order.number]);
+    const profile = async () => (await get('/customers/' + user).expect(200)).body.stats;
+    const previous = await profile();
     const base = `/v1/admin/orders/${body.order.number}`;
     await request(ctx.app).post(base + '/cancel').set(bearer(admin)).send({ reason: 'Changed mind' }).expect(200);
     const amount = body.order.pricing.totalCents;
     expect((await report()).pendingCents).toBe(before.pendingCents + amount);
     await request(ctx.app).post(base + '/' + action).set(bearer(admin)).send({ note: 'Checked' }).expect(200);
+    const paidBack = action === 'refunded' ? amount : 0;
+    expect(await profile()).toMatchObject({
+      grossPaymentCents: previous.grossPaymentCents,
+      refundedCents: previous.refundedCents + paidBack,
+      netPaymentCents: previous.netPaymentCents - paidBack,
+    });
     expect(await report()).toMatchObject({ pendingCents: before.pendingCents, recordedCents: before.recordedCents + (action === 'refunded' ? amount : 0) });
   }
 });

@@ -1,7 +1,7 @@
 /* global Response */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { auditMonitors, probe } from './production-health.mjs';
+import { auditMonitors, failureReason, probe } from './production-health.mjs';
 
 test('rejects outages, wrong status and fallback pages', async () => {
   const reply = (body, status = 200) => async () => new Response(body, { status });
@@ -28,4 +28,12 @@ test('checks keyword direction, contacts, active status and interval', async () 
   monitors[2].status = 2;
   monitors[2].interval = 600;
   assert.equal((await auditMonitors('test', request)).length, 3);
+});
+
+test('gives the signup configuration hint only for signup 503 responses', () => {
+  const api = 'https://sport-castle-api.onrender.com';
+  assert.match(failureReason(api + '/health/signup', 'HTTP 503'), /TURNSTILE_SECRET_KEY/);
+  assert.equal(failureReason(api + '/ready', 'HTTP 503'), 'HTTP 503');
+  assert.equal(failureReason(api + '/health/signup', 'HTTP 502'), 'HTTP 502');
+  assert.doesNotMatch(failureReason(api, 'private message'), /private/);
 });

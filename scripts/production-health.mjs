@@ -46,20 +46,31 @@ export async function auditMonitors(key, request = fetch) {
   )).map(([url]) => url);
 }
 
+export function failureReason(url, message) {
+  if (url === api + '/health/signup' && message === 'HTTP 503') {
+    return 'HTTP 503. Check TURNSTILE_SECRET_KEY on the deployed service';
+  }
+  // Keep provider details and arbitrary response content out of annotations.
+  return /^HTTP [0-9]{3}$/.test(message) ? message : 'Invalid response or connection failure';
+}
+
 async function main() {
   await Promise.all(targets.map(async ([url, status]) => {
+    let reason;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         const ms = await probe(url, status);
         console.log(url, attempt, ms + 'ms');
         if (ms < 5000) return;
+        reason = 'Slow response (' + ms + 'ms)';
         console.warn('::warning::Slow response from ' + url);
       } catch (error) {
-        console.warn(url, attempt, error.message);
+        reason = failureReason(url, error.message);
+        console.warn(url, attempt, reason);
       }
       if (attempt < 3) await delay(10000);
     }
-    console.error('::error::Repeated slow or invalid responses from ' + url);
+    console.error('::error::' + url + ' failed three checks. Last result: ' + reason);
     process.exitCode = 1;
   }));
   if (!process.env.UPTIMEROBOT_READ_KEY) {

@@ -4,10 +4,9 @@ import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { calendarDay } from '../../lib/dates.js';
 import type { AppContext } from '../../context.js';
-import { AppError } from '../../lib/errors.js';
 import { requireRole } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
-import { cell } from './productsCsv.js';
+import { exportCsv } from './exportCsv.js';
 
 /**
  * Sales reports for admins over any date range (Phnom Penh days, inclusive): totals, a daily series, and
@@ -171,35 +170,34 @@ export function adminReportsRouter(ctx: AppContext): Router {
   router.get('/admin/reports/sales.csv', ...admin, validate({ query: csvQuery }), async (req, res) => {
     const q = req.query as unknown as z.infer<typeof csvQuery>;
     const f = filters(q);
-    let lines: string[][];
+    const file = { filename: `sport-heaven-${q.type}-${q.from}-to-${q.to}.csv`, maxRows: 50_000 };
     if (q.type === 'products') {
-      const rows = await db.execute<{ slug: string; name: string; brand: string | null; category: string | null; size: string; sku: string; units: number; revenue: number }>(sql`
-        select p.slug, p.name_i18n->>'en' as name, b.name as brand, c.slug as category, v.size_label as size, v.sku,
-          sum(a.qty)::int as units, sum(a.cents)::float8 as revenue
-        from ${f.items}
-          left join brands b on b.id = p.brand_id left join categories c on c.id = p.category_id
-        where ${f.soldItems} group by p.slug, p.name_i18n, b.name, c.slug, v.size_label, v.sku, v.size_sort
-        order by revenue desc, p.slug, v.size_sort`);
-      lines = [['Product', 'Web address', 'Brand', 'Category', 'Size', 'SKU', 'Units', 'Revenue (USD)']];
-      for (const r of rows.rows) lines.push([r.name, r.slug, r.brand ?? '', r.category ?? '', r.size, r.sku, String(r.units), dollars(cents(r.revenue))]);
+      await exportCsv<{ slug: string; name: string; brand: string | null; category: string | null; size: string; sku: string; units: number; revenue: number }>(db, res, {
+        ...file,
+        query: sql`
+          select p.slug, p.name_i18n->>'en' as name, b.name as brand, c.slug as category, v.size_label as size, v.sku,
+            sum(a.qty)::int as units, sum(a.cents)::float8 as revenue
+          from ${f.items}
+            left join brands b on b.id = p.brand_id left join categories c on c.id = p.category_id
+          where ${f.soldItems} group by p.slug, p.name_i18n, b.name, c.slug, v.size_label, v.sku, v.size_sort
+          order by revenue desc, p.slug, v.size_sort`,
+        header: ['Product', 'Web address', 'Brand', 'Category', 'Size', 'SKU', 'Units', 'Revenue (USD)'],
+        values: (r) => [r.name, r.slug, r.brand ?? '', r.category ?? '', r.size, r.sku, String(r.units), dollars(cents(r.revenue))],
+      });
     } else {
-      const rows = await db.execute<{ number: string; paid: string; status: string; fulfillment: string; branch: string | null; method: string; units: number; merchandise: number; discount: number; shipping: number; credit: number; total: number; promo: string | null; name: string; phone: string }>(sql`
-        select o.number, to_char(o.paid_at at time zone 'Asia/Phnom_Penh', 'YYYY-MM-DD HH24:MI') as paid, o.status, o.fulfillment,
-          o.pickup_branch_id as branch, o.payment_method as method,
-          (select coalesce(sum(qty), 0)::int from order_items i where i.order_id = o.id) as units,
-          o.merchandise_cents as merchandise, o.discount_cents as discount, o.shipping_cents as shipping, o.credit_cents as credit, o.total_cents as total,
-          o.promo_code as promo, o.contact_name as name, o.contact_phone_e164 as phone
-        from orders o where ${f.sold} order by o.paid_at`);
-      lines = [['Order', 'Paid (Phnom Penh)', 'Status', 'Fulfilment', 'Pickup store', 'Payment', 'Units', 'Merchandise (USD)', 'Discount (USD)', 'Delivery (USD)', 'Store credit (USD)', 'Total (USD)', 'Promo code', 'Customer', 'Phone']];
-      for (const r of rows.rows) {
-        lines.push([r.number, r.paid, r.status, r.fulfillment, r.branch ?? '', r.method, String(r.units), dollars(r.merchandise), dollars(r.discount), dollars(r.shipping), dollars(r.credit), dollars(r.total), r.promo ?? '', r.name, r.phone]);
-      }
+      await exportCsv<{ number: string; paid: string; status: string; fulfillment: string; branch: string | null; method: string; units: number; merchandise: number; discount: number; shipping: number; credit: number; total: number; promo: string | null; name: string; phone: string }>(db, res, {
+        ...file,
+        query: sql`
+          select o.number, to_char(o.paid_at at time zone 'Asia/Phnom_Penh', 'YYYY-MM-DD HH24:MI') as paid, o.status, o.fulfillment,
+            o.pickup_branch_id as branch, o.payment_method as method,
+            (select coalesce(sum(qty), 0)::int from order_items i where i.order_id = o.id) as units,
+            o.merchandise_cents as merchandise, o.discount_cents as discount, o.shipping_cents as shipping, o.credit_cents as credit, o.total_cents as total,
+            o.promo_code as promo, o.contact_name as name, o.contact_phone_e164 as phone
+          from orders o where ${f.sold} order by o.paid_at`,
+        header: ['Order', 'Paid (Phnom Penh)', 'Status', 'Fulfilment', 'Pickup store', 'Payment', 'Units', 'Merchandise (USD)', 'Discount (USD)', 'Delivery (USD)', 'Store credit (USD)', 'Total (USD)', 'Promo code', 'Customer', 'Phone'],
+        values: (r) => [r.number, r.paid, r.status, r.fulfillment, r.branch ?? '', r.method, String(r.units), dollars(r.merchandise), dollars(r.discount), dollars(r.shipping), dollars(r.credit), dollars(r.total), r.promo ?? '', r.name, r.phone],
+      });
     }
-    if (lines.length > 50_001) throw new AppError('too_large', 413, 'Pick a shorter date range');
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="sport-heaven-${q.type}-${q.from}-to-${q.to}.csv"`);
-    // A byte-order mark so Excel opens Khmer names correctly.
-    res.send('﻿' + lines.map((l) => l.map((v) => cell(v)).join(',')).join('\r\n') + '\r\n');
   });
 
   return router;

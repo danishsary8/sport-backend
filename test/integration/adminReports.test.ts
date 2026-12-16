@@ -198,3 +198,24 @@ it('keeps aggregate cents above the signed integer limit', async () => {
   expect(report.totals.revenueCents).toBe(3000000000);
   expect(report.days[0].revenueCents).toBe(3000000000);
 });
+
+it('rejects an oversized CSV before writing and streams exact-limit results across batches', async () => {
+  const { exportCsv } = await import('../../src/modules/admin/exportCsv.js');
+  const { sql } = await import('drizzle-orm');
+  const { default: express } = await import('express');
+  const app = express();
+  let formatted = 0;
+  app.get('/:count', async (req, res) => {
+    await exportCsv<{ n: number }>(database.db, res, {
+      query: sql`select generate_series(1, ${Number(req.params.count)}::int) as n`,
+      maxRows: 50000, filename: 'report.csv', header: ['Row'],
+      values: ({ n }) => { formatted++; return [String(n)]; },
+    });
+  });
+  await request(app).get('/50001').expect(413);
+  expect(formatted).toBe(0);
+  const csv = await request(app).get('/50000').expect(200);
+  expect(formatted).toBe(50000);
+  expect(csv.text.trim().split('\r\n')).toHaveLength(50001);
+  expect(csv.text.endsWith('50000\r\n')).toBe(true);
+}, 15000);

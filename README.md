@@ -89,7 +89,7 @@ sequenceDiagram
 
 ## Quick start
 
-You need **Node 22** and **PostgreSQL 16**. To start Postgres in Docker:
+You need **Node 22.13+ or Node 24** and **PostgreSQL 16**. To start Postgres in Docker:
 
 ```bash
 docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16

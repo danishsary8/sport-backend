@@ -9,11 +9,23 @@ import type { Db } from '../../db/client.js';
 export async function refundActivity(db: Db, { start, end, orderBranch }: { start: SQL; end: SQL; orderBranch: SQL }) {
   const result = await db.execute<{
     approvals: number; approved: string; pending: string; recorded: string; credit: string; unmatched: number;
-  }>(sql`
+  }>(refundSummary({ start, end, orderBranch }));
+  const row = result.rows[0]!;
+  return {
+    approvedReturns: row.approvals, approvedCents: Number(row.approved),
+    pendingCents: Number(row.pending), recordedCents: Number(row.recorded),
+    creditCents: Number(row.credit), unmatchedReturns: row.unmatched,
+  };
+}
+
+// Customer totals already include fully refunded orders by status. Keep the
+// recorded return portion separate so those orders are never counted twice.
+export function refundSummary({ start, end, orderBranch }: { start: SQL; end: SQL; orderBranch: SQL }) {
+  return sql`
     with recorded_orders as (
-      select distinct order_id from order_events
-      where kind = 'payment' and created_at >= ${start} and created_at < ${end}
-        and (note = 'Refunded' or starts_with(note, 'Refunded: '))
+      select distinct e.order_id from order_events e join orders o on o.id = e.order_id
+      where e.kind = 'payment' and e.created_at >= ${start} and e.created_at < ${end}
+        and (e.note = 'Refunded' or starts_with(e.note, 'Refunded: ')) ${orderBranch}
     ), approvals as (
       select r.order_id, r.number, r.refund_cents, coalesce(r.decided_at, r.created_at) as posted,
         case when r.resolution = 'refund' then greatest(0, r.refund_cents - coalesce(c.delta_cents, 0)) else 0 end as money,
@@ -25,7 +37,7 @@ export async function refundActivity(db: Db, { start, end, orderBranch }: { star
         ${orderBranch}
     ), obligations as (
       -- A return's flag and decision timestamp are written in the same transaction.
-      select a.order_id, a.money, a.posted, a.needs_refund, flag.id
+      select a.order_id, a.money, a.posted, a.needs_refund, flag.id, true as partial
       from approvals a left join lateral (
         select e.id from order_events e where e.order_id = a.order_id and e.kind = 'flag'
           and e.created_at = a.posted and starts_with(e.note, 'Needs refund: return ' || a.number || ' approved (')
@@ -33,7 +45,7 @@ export async function refundActivity(db: Db, { start, end, orderBranch }: { star
       ) flag on true where a.money > 0
       union all
       -- Only full cancellations and late payments have a known whole-order amount.
-      select o.id, o.total_cents, flag.created_at, o.needs_refund, flag.id
+      select o.id, o.total_cents, flag.created_at, o.needs_refund, flag.id, false as partial
       from orders o join lateral (
         select e.id, e.created_at from order_events e
         where e.order_id = o.id and e.kind = 'flag' and (
@@ -61,17 +73,12 @@ export async function refundActivity(db: Db, { start, end, orderBranch }: { star
       (select coalesce(sum(refund_cents), 0) from approvals where posted >= ${start}) as approved,
       coalesce(sum(money) filter (where posted >= ${start} and id is not null and needs_refund and kind is null), 0) as pending,
       coalesce(sum(money) filter (where kind = 'payment' and closed >= ${start} and closed < ${end}), 0) as recorded,
+      coalesce(sum(money) filter (where partial and kind = 'payment' and closed >= ${start} and closed < ${end}), 0) as partial_recorded,
       count(*) filter (where posted >= ${start} and (id is null or (kind is null and not needs_refund)))::int as unmatched,
       (select coalesce(sum(c.delta_cents), 0) from store_credit_ledger c
         left join rma_requests r on r.id = c.rma_id
         join orders o on o.id = coalesce(c.order_id, r.order_id)
         where c.reason in ('rma', 'order_restore') and c.delta_cents > 0
           and c.created_at >= ${start} and c.created_at < ${end} ${orderBranch}) as credit
-    from reconciled`);
-  const row = result.rows[0]!;
-  return {
-    approvedReturns: row.approvals, approvedCents: Number(row.approved),
-    pendingCents: Number(row.pending), recordedCents: Number(row.recorded),
-    creditCents: Number(row.credit), unmatchedReturns: row.unmatched,
-  };
+    from reconciled`;
 }

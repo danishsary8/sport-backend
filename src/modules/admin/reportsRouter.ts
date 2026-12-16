@@ -18,7 +18,7 @@ const day = calendarDay;
 const rangeQuery = z
   .object({ from: day, to: day, branch: z.string().trim().max(40).optional() })
   .refine((q) => q.from <= q.to, { message: 'The start must be on or before the end', path: ['from'] })
-  .refine((q) => (Date.parse(q.to) - Date.parse(q.from)) / 86_400_000 <= 366, { message: 'Pick at most one year', path: ['to'] });
+  .refine((q) => (Date.parse(q.to) - Date.parse(q.from)) / 86_400_000 + 1 <= 366, { message: 'Choose at most 366 days including both dates', path: ['to'] });
 const csvQuery = z.intersection(rangeQuery, z.object({ type: z.enum(['orders', 'products']).default('orders') }));
 type Range = z.infer<typeof rangeQuery>;
 

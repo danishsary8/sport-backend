@@ -45,6 +45,13 @@ describe('admin sales reports', () => {
     expect((await get('/reports/sales.csv?from=2026-02-30&to=2026-03-01')).status).toBe(400);
   });
 
+  it.each(['sales', 'sales.csv'])('allows 366 inclusive days for %s including leap day', async (path) => {
+    const from = '/reports/' + path + '?from=2024-01-01&to=';
+    await get(from + '2024-01-01').expect(200);
+    await get(from + '2024-12-31').expect(200);
+    await get(from + '2025-01-01').expect(400);
+  });
+
   it('counts a paid order in totals, days, stores, payment methods and products', async () => {
     const r = await get(`/reports/sales?from=${today()}&to=${today()}`).expect(200);
     expect(r.body.totals.orders).toBeGreaterThanOrEqual(1);

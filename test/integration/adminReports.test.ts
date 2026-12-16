@@ -72,9 +72,11 @@ describe('admin sales reports', () => {
       const mine = await get(`/reports/sales?from=${today()}&to=${today()}&branch=${supplied[0]}`).expect(200);
       expect(mine.body.refundActivity).toMatchObject({ approvedCents: 1500, unmatchedReturns: 1, recordedCents: 0, pendingCents: 0 });
       expect(mine.body.totals.refundedCents).toBe(1500);
+      expect(mine.body.adjustments).toEqual({ creditSpentCents: 0, approvedReturnsCents: 1500 });
       const elsewhere = await get(`/reports/sales?from=${today()}&to=${today()}&branch=${other}`).expect(200);
       expect(elsewhere.body.refundActivity).toMatchObject({ approvedCents: 0, unmatchedReturns: 0 });
       expect(elsewhere.body.totals.orders).toBe(0);
+      expect(elsewhere.body.adjustments.approvedReturnsCents).toBe(0);
       expect(elsewhere.body.totals).toMatchObject({ refunds: 0, refundedCents: 0 });
     } finally {
       await q("delete from rma_requests where number = 'RMA-TEST-REP1'");
@@ -149,4 +151,50 @@ it('counts restored order credit separately from a late payment and ignores good
     values ($1, 'flag', 'system', 'Needs refund: paid after the order expired; the items are no longer in stock', '2021-05-01 12:00:00+00')`, [id]);
   const report = await get('/reports/sales?from=2021-05-01&to=2021-05-01').expect(200);
   expect(report.body.refundActivity).toMatchObject({ creditCents: 700, approvedCents: 0, pendingCents: body.order.pricing.totalCents });
+});
+
+it('compares distinct buyers across adjacent Phnom Penh days and sums repeat takings', async () => {
+  let repeatRevenueCents = 0;
+  for (const hour of [16, 17, 18]) {
+    const { body } = await placeGuestOrder(ctx.app, await phnomPenhAddress(database), { variantId: await variantId(database, JERSEY), qty: 1 });
+    await payOrder(ctx.app, body.payment!.tranId);
+    await q('update orders set paid_at = $1 where number = $2', [`2022-01-01 ${hour}:00:00+00`, body.order.number]);
+    if (hour >= 17) repeatRevenueCents += body.order.pricing.totalCents;
+  }
+  const path = '/reports/sales?from=2022-01-02&to=2022-01-02';
+  const report = (await get(path).expect(200)).body;
+  expect(report.purchasing).toEqual({ previousCustomers: 1, retainedCustomers: 1, repeatCustomers: 1, repeatRevenueCents });
+  expect(report.days).toEqual([{ date: '2022-01-02', orders: 2, revenueCents: repeatRevenueCents }]);
+  expect((await get(path + '&branch=absent').expect(200)).body.purchasing).toEqual({
+    previousCustomers: 0, retainedCustomers: 0, repeatCustomers: 0, repeatRevenueCents: 0,
+  });
+});
+
+it('reconciles split merchandise down to the cent in each breakdown and product export', async () => {
+  const { body } = await placeGuestOrder(ctx.app, await phnomPenhAddress(database), { variantId: await variantId(database, JERSEY), qty: 2 });
+  await payOrder(ctx.app, body.payment!.tranId);
+  const order = (await q("update orders set paid_at='2023-02-01 10:00+07' where number=$1 returning id", [body.order.number])).rows[0].id;
+  const line = (await q('update order_items set unit_price_cents=51, discount_cents=1, line_total_cents=101 where order_id=$1 returning id', [order])).rows[0].id;
+  await q('delete from order_item_allocations where order_item_id=$1', [line]);
+  await q('insert into order_item_allocations select $1, id, 1 from branches order by id limit 2', [line]);
+  const range = '?from=2023-02-01&to=2023-02-01';
+  const all = (await get('/reports/sales' + range).expect(200)).body;
+  expect(all.byBranch.map((r: { revenueCents: number }) => r.revenueCents)).toEqual([51, 50]);
+  for (const store of all.byBranch) {
+    const query = range + '&branch=' + store.id;
+    const report = (await get('/reports/sales' + query).expect(200)).body;
+    for (const rows of [report.byBranch, report.byCategory, report.byBrand, report.topProducts]) {
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ units: 1, revenueCents: store.revenueCents });
+    }
+    const csv = await get('/reports/sales.csv' + query + '&type=products').expect(200);
+    expect(csv.text.trim()).toMatch(new RegExp(',1,0[.]' + store.revenueCents + '$'));
+  }
+});
+
+it('keeps aggregate cents above the signed integer limit', async () => {
+  await q("update orders set merchandise_cents=1500000000, total_cents=1500000000, discount_cents=0, shipping_cents=0, credit_cents=0, paid_at='2023-03-01 10:00+07' where id in (select id from orders where payment_status='paid' and status not in ('cancelled','expired') limit 2)");
+  const report = (await get('/reports/sales?from=2023-03-01&to=2023-03-01').expect(200)).body;
+  expect(report.totals.revenueCents).toBe(3000000000);
+  expect(report.days[0].revenueCents).toBe(3000000000);
 });

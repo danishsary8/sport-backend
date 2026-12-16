@@ -56,3 +56,27 @@ describe('reorder list', () => {
     expect((await request(ctx.app).get('/v1/admin/stock/reorder?branch=nope').set(bearer(admin))).status).toBe(400);
   });
 });
+
+it('ranks before paging and exports the complete list across batches', async () => {
+  const id = await variantId(database, BOOT);
+  await q(`insert into variants(product_id, color_id, size_label, size_sort, sku, price_cents)
+    select product_id, color_id, 'extra-' || n, n, 'EXTRA-' || n, 100
+    from variants cross join generate_series(1, 1100) n where id = $1`, [id]);
+  const path = '/v1/admin/stock/reorder?threshold=2';
+  const get = (suffix: string) => request(ctx.app).get(path + suffix).set(bearer(admin)).expect(200);
+  const first = (await get('&pageSize=25')).body;
+  expect(first.items).toHaveLength(25);
+  expect(first.items[0].variantId).toBe(id);
+  expect(first.total).toBeGreaterThan(1100);
+  const idle = (await get('&priority=idle&pageSize=25&page=41')).body;
+  expect(idle.total).toBe(first.counts.idle);
+  expect(idle.items).toHaveLength(25);
+  expect(idle.suggestedUnits).toBeGreaterThanOrEqual(3300);
+  const soon = (await get('&priority=soon')).body;
+  expect(soon.items).toEqual([expect.objectContaining({ variantId: id, suggested: 7 })]);
+  expect(soon.total).toBe(1);
+  const csv = (await get('&format=csv&pageSize=25&page=2')).text.trim().split('\r\n');
+  expect(csv).toHaveLength(first.total + 1);
+  expect(csv.filter((line) => line.includes('EXTRA-'))).toHaveLength(1100);
+  expect(csv[1]).toContain(first.items[0].sku);
+});

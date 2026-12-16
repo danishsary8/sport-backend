@@ -211,6 +211,8 @@ docker run --env-file .env -p 3000:3000 sport-backend
 
 ### Sales report refund activity
 
+Both `GET /v1/admin/reports/sales` and `GET /v1/admin/reports/sales.csv` accept 1–366 Phnom Penh calendar days, counting both `from` and `to`. A single date is valid. Longer or reversed ranges return HTTP 400.
+
 `GET /v1/admin/reports/sales` includes `refundActivity`. All amounts are USD cents.
 The store filter follows order allocations and pickup location. Shared orders can
 appear in more than one store. Dates are inclusive Phnom Penh calendar days.

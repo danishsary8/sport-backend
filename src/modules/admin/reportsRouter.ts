@@ -1,3 +1,4 @@
+import { allocated, cents, salesItems } from './sales.js';
 import { refundActivity } from './refundActivity.js';
 import { sql } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
@@ -22,11 +23,6 @@ const rangeQuery = z
 const csvQuery = z.intersection(rangeQuery, z.object({ type: z.enum(['orders', 'products']).default('orders') }));
 type Range = z.infer<typeof rangeQuery>;
 
-function cents(value: number) {
-  if (!Number.isSafeInteger(value)) throw new RangeError('Report total exceeds safe cents');
-  return value;
-}
-
 const dollars = (cents: number) => (cents / 100).toFixed(2);
 
 export function adminReportsRouter(ctx: AppContext): Router {
@@ -41,31 +37,15 @@ export function adminReportsRouter(ctx: AppContext): Router {
     requireRole('admin'),
   ];
 
-  const lines = sql`orders o join order_items oi on oi.order_id = o.id join variants v on v.id = oi.variant_id join products p on p.id = v.product_id`;
-  // Round cumulative boundaries before filtering by store. Adjacent shares
-  // telescope to the line total, even when a discount leaves an odd cent.
-  const allocated = sql`${lines}
-    join lateral (
-      select branch_id, qty,
-        round(oi.line_total_cents::numeric * running / oi.qty)
-        - round(oi.line_total_cents::numeric * (running - qty) / oi.qty) as cents
-      from (
-        select branch_id, qty, sum(qty) over (order by branch_id) as running
-        from order_item_allocations where order_item_id = oi.id
-      ) shares
-    ) a on true`;
-
   const filters = ({ from, to, branch }: Range) => {
     const start = sql`(${from}::date::timestamp at time zone 'Asia/Phnom_Penh')`;
     const end = sql`((${to}::date + 1)::timestamp at time zone 'Asia/Phnom_Penh')`;
     const orderBranch = branch
       ? sql`and (exists (select 1 from order_item_allocations a join order_items i on i.id = a.order_item_id where i.order_id = o.id and a.branch_id = ${branch}) or o.pickup_branch_id = ${branch})`
       : sql``;
-    const itemBranch = branch ? sql`and a.branch_id = ${branch}` : sql``;
+    const { items, itemBranch } = salesItems(branch);
     const paid = sql`o.payment_status = 'paid' and o.status not in ('cancelled', 'expired')`;
     const sold = sql`${paid} and o.paid_at >= ${start} and o.paid_at < ${end}`;
-    // All-store merchandise already has exact totals. Skip per-line windows.
-    const items = branch ? allocated : sql`${lines} cross join lateral (select oi.qty, oi.line_total_cents as cents) a`;
     return { items, paid, sold: sql`${sold} ${orderBranch}`, soldItems: sql`${sold} ${itemBranch}`, orderBranch, start, end, from, to };
   };
 

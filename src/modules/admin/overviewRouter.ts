@@ -1,3 +1,4 @@
+import { cents, salesItems } from './sales.js';
 import { sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -26,7 +27,7 @@ export function adminOverviewRouter(ctx: AppContext): Router {
       select
         (select count(*) from orders o where (o.created_at at time zone 'Asia/Phnom_Penh')::date = ${today} ${orderScopeSql})::int as orders_today,
         (select count(*) from orders o where o.payment_status = 'paid' and o.status not in ('cancelled', 'expired') and o.paid_at >= (${today})::timestamp at time zone 'Asia/Phnom_Penh' ${orderScopeSql})::int as paid_today,
-        (select coalesce(sum(o.total_cents), 0) from orders o where o.payment_status = 'paid' and o.status not in ('cancelled', 'expired') and o.paid_at >= (${today})::timestamp at time zone 'Asia/Phnom_Penh' ${orderScopeSql})::int as revenue_today,
+        (select coalesce(sum(o.total_cents), 0) from orders o where o.payment_status = 'paid' and o.status not in ('cancelled', 'expired') and o.paid_at >= (${today})::timestamp at time zone 'Asia/Phnom_Penh' ${orderScopeSql})::float8 as revenue_today,
         (select count(*) from orders o where o.status = 'pending_payment' ${orderScopeSql})::int as pending_payments,
         (select count(*) from orders o where o.needs_refund ${orderScopeSql})::int as needs_refund,
         (select count(*) from orders o where o.status = 'confirmed' ${orderScopeSql})::int as confirmed,
@@ -42,7 +43,7 @@ export function adminOverviewRouter(ctx: AppContext): Router {
         (select count(*) from notification_outbox where status = 'failed')::int as outbox_failed`);
     const n = r.rows[0]!;
     res.json({
-      today: { orders: n.orders_today, paidOrders: n.paid_today, revenueCents: n.revenue_today },
+      today: { orders: n.orders_today, paidOrders: n.paid_today, revenueCents: cents(n.revenue_today!) },
       pendingPayments: n.pending_payments,
       needsRefund: n.needs_refund,
       awaitingFulfilment: { confirmed: n.confirmed, printing: n.printing, readyForPickup: n.ready_for_pickup, outForDelivery: n.out_for_delivery },
@@ -96,47 +97,42 @@ export function adminOverviewRouter(ctx: AppContext): Router {
     const current = sql`o.paid_at >= ${dayStart(days - 1)}`;
     // The period before stops at the same time of day as now, so a half-finished today is compared fairly.
     const before = sql`o.paid_at >= ${dayStart(days * 2 - 1)} and o.paid_at < now() - make_interval(days => ${days}::int)`;
-    // Staff see only line items their store handled, not whole multi-store orders.
-    const itemScope = branch
-      ? sql`and (exists (select 1 from order_item_allocations a where a.order_item_id = oi.id and a.branch_id = ${branch}) or o.pickup_branch_id = ${branch})`
-      : sql``;
-
+    const { items, itemBranch } = salesItems(branch);
     const [series, totals, top, byCategory] = await Promise.all([
       db.execute<{ date: string; paid_orders: number; revenue_cents: number }>(sql`
-        select to_char(d, 'YYYY-MM-DD') as date, count(o.id)::int as paid_orders, coalesce(sum(o.total_cents), 0)::int as revenue_cents
+        select to_char(d, 'YYYY-MM-DD') as date, count(o.id)::int as paid_orders, coalesce(sum(o.total_cents), 0)::float8 as revenue_cents
         from generate_series(${today} - ${days - 1}::int, ${today}, interval '1 day') d
         left join orders o on o.paid_at >= (d::date::timestamp at time zone 'Asia/Phnom_Penh') and o.paid_at < ((d::date + 1)::timestamp at time zone 'Asia/Phnom_Penh') and ${sold}
         group by d order by d`),
       db.execute<{ period: string; paid_orders: number; revenue_cents: number }>(sql`
         select case when ${current} then 'now' else 'before' end as period,
-          count(*)::int as paid_orders, coalesce(sum(o.total_cents), 0)::int as revenue_cents
+          count(*)::int as paid_orders, coalesce(sum(o.total_cents), 0)::float8 as revenue_cents
         from orders o where ${sold} and (${current} or (${before})) group by 1`),
       db.execute<{ product_id: string; name: string; image: string | null; qty: number; revenue_cents: number }>(sql`
         select p.id as product_id, p.name_i18n->>'en' as name,
           (select i.path from product_images i where i.product_id = p.id order by i.sort, i.id limit 1) as image,
-          sum(oi.qty)::int as qty, sum(oi.line_total_cents)::int as revenue_cents
-        from orders o join order_items oi on oi.order_id = o.id join variants v on v.id = oi.variant_id join products p on p.id = v.product_id
-        where ${sold} and ${current} ${itemScope}
+          sum(a.qty)::int as qty, sum(a.cents)::float8 as revenue_cents
+        from ${items}
+        where ${sold} and ${current} ${itemBranch}
         group by p.id order by revenue_cents desc, qty desc limit 5`),
       db.execute<{ slug: string; name: string; revenue_cents: number }>(sql`
-        select c.slug, c.name_i18n->>'en' as name, sum(oi.line_total_cents)::int as revenue_cents
-        from orders o join order_items oi on oi.order_id = o.id join variants v on v.id = oi.variant_id
-          join products p on p.id = v.product_id join categories c on c.id = p.category_id
-        where ${sold} and ${current} ${itemScope}
+        select c.slug, c.name_i18n->>'en' as name, sum(a.cents)::float8 as revenue_cents
+        from ${items} join categories c on c.id = p.category_id
+        where ${sold} and ${current} ${itemBranch}
         group by c.slug, c.name_i18n order by revenue_cents desc`),
     ]);
     const period = (name: string) => {
       const r = totals.rows.find((t) => t.period === name);
       const paidOrders = r?.paid_orders ?? 0;
-      const revenueCents = r?.revenue_cents ?? 0;
+      const revenueCents = cents(r?.revenue_cents ?? 0);
       return { paidOrders, revenueCents, averageOrderCents: paidOrders ? Math.round(revenueCents / paidOrders) : 0 };
     };
     res.json({
-      days: series.rows.map((r) => ({ date: r.date, paidOrders: r.paid_orders, revenueCents: r.revenue_cents })),
+      days: series.rows.map((r) => ({ date: r.date, paidOrders: r.paid_orders, revenueCents: cents(r.revenue_cents) })),
       totals: period('now'),
       previous: period('before'),
-      topProducts: top.rows.map((r) => ({ productId: r.product_id, name: r.name, imageUrl: assetUrl(ctx.config.assetBaseUrl, r.image), qty: r.qty, revenueCents: r.revenue_cents })),
-      byCategory: byCategory.rows.map((r) => ({ slug: r.slug, name: r.name, revenueCents: r.revenue_cents })),
+      topProducts: top.rows.map((r) => ({ productId: r.product_id, name: r.name, imageUrl: assetUrl(ctx.config.assetBaseUrl, r.image), qty: r.qty, revenueCents: cents(r.revenue_cents) })),
+      byCategory: byCategory.rows.map((r) => ({ slug: r.slug, name: r.name, revenueCents: cents(r.revenue_cents) })),
       branch,
     });
   });

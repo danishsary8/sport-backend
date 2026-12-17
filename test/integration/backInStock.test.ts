@@ -73,6 +73,19 @@ describe('back-in-stock alerts on Telegram', () => {
     expect(await checkBackInStock(database.db, 'https://shop.test')).toBe(0);
   });
 
+  it('queues at most 200 alerts at a time and skips expired subscriptions', async () => {
+    await q("insert into stock_alerts (variant_id, chat_id, created_at) values ($1, 'old', now() - interval '91 days')", [variant]);
+    await q('insert into stock_alerts (variant_id, chat_id) select $1, i::text from generate_series(1,201) i', [variant]);
+    await setProductStock(database, BOOT, 5);
+    expect(await checkBackInStock(database.db, undefined)).toBe(200);
+    expect(await checkBackInStock(database.db, undefined)).toBe(1);
+    expect(await checkBackInStock(database.db, undefined)).toBe(0);
+    const messages = await q("select recipient from notification_outbox where template = 'back_in_stock'");
+    expect(messages.rows).toHaveLength(201);
+    expect(new Set(messages.rows.map((m) => m.recipient))).toEqual(new Set(Array.from({ length: 201 }, (_, i) => String(i + 1))));
+    expect((await q('select id from stock_alerts where notified_at is null')).rows).toHaveLength(0);
+  });
+
   it('refuses an unknown size', async () => {
     const ctx = memberApp(database, undefined, { telegramBot: bot });
     expect((await request(ctx.app).post('/v1/catalog/variants/00000000-0000-4000-8000-000000000000/alert')).status).toBe(404);

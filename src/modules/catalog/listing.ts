@@ -260,20 +260,25 @@ export const cardColumns = sql`
   (select array_agg(pi.path order by pi.sort, pi.id) from product_images pi where pi.product_id = base.id) as images,
   (select json_build_object('average', round(avg(r.rating)::numeric, 1), 'count', count(*)) from product_reviews r where r.product_id = base.id and r.status = 'published' having count(*) > 0) as rating`;
 
-export async function listProducts(
-  db: Db,
-  filters: CatalogFilters,
-  opts: { sort: CatalogQuery['sort']; page: number; pageSize: number; buffer: number },
-): Promise<{ rows: ListedRow[]; total: number }> {
+type PageOptions = { sort: CatalogQuery['sort']; page: number; pageSize: number; buffer: number };
+
+/** Home rails render a fixed number of cards and have no pagination. */
+export function productPage(db: Db, filters: CatalogFilters, opts: PageOptions) {
   const where = filterConditions(filters);
   const cte = aggregatesCte(opts.buffer);
-  const [rows, count] = await Promise.all([
-    db.execute<ListedRow>(sql`
+  return db.execute<ListedRow>(sql`
       with ${cte}
       select ${cardColumns} from base
       where ${where}
       order by ${orderBy(opts.sort, filters.q)}
-      limit ${opts.pageSize} offset ${(opts.page - 1) * opts.pageSize}`),
+      limit ${opts.pageSize} offset ${(opts.page - 1) * opts.pageSize}`);
+}
+
+export async function listProducts(db: Db, filters: CatalogFilters, opts: PageOptions) {
+  const where = filterConditions(filters);
+  const cte = aggregatesCte(opts.buffer);
+  const [rows, count] = await Promise.all([
+    productPage(db, filters, opts),
     db.execute<{ n: number }>(sql`with ${cte} select count(*)::int as n from base where ${where}`),
   ]);
   return { rows: rows.rows, total: count.rows[0]?.n ?? 0 };

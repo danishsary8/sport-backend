@@ -23,11 +23,14 @@ export function adminOverviewRouter(ctx: AppContext): Router {
       : sql``;
     const stockScope = branch ? sql`and s.branch_id = ${branch}` : sql``;
     const today = sql`(now() at time zone 'Asia/Phnom_Penh')::date`;
+    // Scalar subqueries compute each local midnight once for the entire scan.
+    const midnight = sql`(select ${today}::timestamp at time zone 'Asia/Phnom_Penh')`;
+    const tomorrow = sql`(select (${today} + 1)::timestamp at time zone 'Asia/Phnom_Penh')`;
     const r = await db.execute<Record<string, number>>(sql`
       select
-        (select count(*) from orders o where (o.created_at at time zone 'Asia/Phnom_Penh')::date = ${today} ${orderScopeSql})::int as orders_today,
-        (select count(*) from orders o where o.payment_status = 'paid' and o.status not in ('cancelled', 'expired') and o.paid_at >= (${today})::timestamp at time zone 'Asia/Phnom_Penh' ${orderScopeSql})::int as paid_today,
-        (select coalesce(sum(o.total_cents), 0) from orders o where o.payment_status = 'paid' and o.status not in ('cancelled', 'expired') and o.paid_at >= (${today})::timestamp at time zone 'Asia/Phnom_Penh' ${orderScopeSql})::float8 as revenue_today,
+        (select count(*) from orders o where o.created_at >= ${midnight} and o.created_at < ${tomorrow} ${orderScopeSql})::int as orders_today,
+        (select count(*) from orders o where o.payment_status = 'paid' and o.status not in ('cancelled', 'expired') and o.paid_at >= ${midnight} and o.paid_at < ${tomorrow} ${orderScopeSql})::int as paid_today,
+        (select coalesce(sum(o.total_cents), 0) from orders o where o.payment_status = 'paid' and o.status not in ('cancelled', 'expired') and o.paid_at >= ${midnight} and o.paid_at < ${tomorrow} ${orderScopeSql})::float8 as revenue_today,
         (select count(*) from orders o where o.status = 'pending_payment' ${orderScopeSql})::int as pending_payments,
         (select count(*) from orders o where o.needs_refund ${orderScopeSql})::int as needs_refund,
         (select count(*) from orders o where o.status = 'confirmed' ${orderScopeSql})::int as confirmed,
@@ -94,7 +97,7 @@ export function adminOverviewRouter(ctx: AppContext): Router {
     // Ranges are on paid_at itself so orders_paid_at_idx serves them.
     const dayStart = (back: number) => sql`((${today} - ${back}::int)::timestamp at time zone 'Asia/Phnom_Penh')`;
     const sold = sql`o.payment_status = 'paid' and o.status not in ('cancelled', 'expired') ${scope}`;
-    const current = sql`o.paid_at >= ${dayStart(days - 1)}`;
+    const current = sql`o.paid_at >= ${dayStart(days - 1)} and o.paid_at < ${dayStart(-1)}`;
     // The period before stops at the same time of day as now, so a half-finished today is compared fairly.
     const before = sql`o.paid_at >= ${dayStart(days * 2 - 1)} and o.paid_at < now() - make_interval(days => ${days}::int)`;
     const { items, itemBranch } = salesItems(branch);

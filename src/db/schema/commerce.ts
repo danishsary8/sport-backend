@@ -33,7 +33,10 @@ export const shippingRates = pgTable(
 
 export const PROMOTION_TYPES = ['percent', 'fixed', 'free_shipping'] as const;
 export type PromotionType = (typeof PROMOTION_TYPES)[number];
+export const OFFER_TIERS = ['bronze', 'silver', 'gold', 'pro'] as const;
+
 export interface PromotionScope {
+  tier?: (typeof OFFER_TIERS)[number];
   categories?: string[];
   brands?: string[];
   methods?: string[];

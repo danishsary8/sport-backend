@@ -2,7 +2,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Database } from '../../src/db/client.js';
 import { seed } from '../../src/db/seed/index.js';
-import { loadRules } from '../../src/modules/pricing/context.js';
+import { findPromotion, loadRules } from '../../src/modules/pricing/context.js';
 import { bearer, memberApp } from '../helpers/app.js';
 import { closeTestDb, resetDb, testDb } from '../helpers/db.js';
 
@@ -108,4 +108,19 @@ describe('admin pricing', () => {
     expect((await api('put', '/settings/pricing/custom_print_fees', admin, fees)).status).toBe(400);
     expect((await api('put', '/settings/pricing/team_discount_rule', admin, { minItems: 5, percent: 0, categories: ['jerseys'] })).status).toBe(400);
   });
+});
+
+it('counts verified tiers and limits a code to the exact selected tier', async () => {
+  const path = '/v1/admin/promotions';
+  const offer = { code: 'GOLD20', name: 'Gold offer', type: 'percent', value: 20 };
+  await request(ctx.app).post(path).set(bearer(admin)).send({ ...offer, scope: { tier: 'unknown' } }).expect(400);
+  await request(ctx.app).post(path).set(bearer(admin)).send({ ...offer, scope: { tier: 'gold' } }).expect(201);
+  const list = (await request(ctx.app).get(path).set(bearer(admin)).expect(200)).body;
+  expect(list.segments).toContainEqual({ tier: 'gold', members: 0 });
+  expect(list.segments.find((s: { tier: string }) => s.tier === 'bronze').members).toBeGreaterThanOrEqual(2);
+  for (const tier of [null, 'bronze', 'silver', 'pro'] as const) {
+    expect(await findPromotion(database.db, offer.code, new Date(), 'en', tier)).toMatchObject({ rejectedMessage: expect.stringContaining('Gold') });
+  }
+  expect(await findPromotion(database.db, offer.code, new Date(), 'km', null)).toMatchObject({ rejectedMessage: expect.stringContaining('សមាជិក') });
+  expect(await findPromotion(database.db, offer.code, new Date(), 'en', 'gold')).toHaveProperty('promotionId');
 });

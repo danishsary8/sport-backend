@@ -38,6 +38,7 @@ export async function findPromotion(
   rawCode: string,
   now: Date,
   lang: 'en' | 'km' = 'en',
+  tier: TierId | null = null,
 ): Promise<{ promotion: PromotionInput; promotionId: string } | { rejectedMessage: string }> {
   const code = rawCode.trim().toUpperCase();
   const [p] = await db.select().from(promotions).where(eq(promotions.code, code));
@@ -45,6 +46,12 @@ export async function findPromotion(
   if (!p.active || (p.endsAt && p.endsAt <= now)) return { rejectedMessage: lang === 'km' ? 'លេខកូដនេះផុតកំណត់ហើយ' : 'That code has expired' };
   if (p.startsAt && p.startsAt > now) return { rejectedMessage: lang === 'km' ? 'លេខកូដនេះមិនទាន់អាចប្រើបានទេ' : "That code isn't active yet" };
   if (p.maxUses !== null && p.usedCount >= p.maxUses) return { rejectedMessage: lang === 'km' ? 'លេខកូដនេះត្រូវបានប្រើគ្រប់ចំនួនកំណត់ហើយ' : 'That code has been fully used' };
+  if (p.scope.tier && p.scope.tier !== tier) {
+    const audience = p.scope.tier[0]!.toUpperCase() + p.scope.tier.slice(1);
+    return { rejectedMessage: lang === 'km'
+      ? `លេខកូដនេះសម្រាប់តែសមាជិកកម្រិត ${audience} ដែលបានផ្ទៀងផ្ទាត់លេខទូរស័ព្ទរួចប៉ុណ្ណោះ។`
+      : `This code is for ${audience} members with a verified phone number only.` };
+  }
   return {
     promotionId: p.id,
     promotion: { code: p.code, name: p.name, type: p.type, value: p.value, minSubtotalCents: p.minSubtotalCents, scope: p.scope },

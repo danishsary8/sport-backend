@@ -1,3 +1,4 @@
+import { isUniqueViolation } from '../../db/errors.js';
 import { asc, eq, sql } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
@@ -84,8 +85,6 @@ function checkWindow(startsAt?: string | null, endsAt?: string | null) {
     throw new AppError('validation_failed', 400, 'Validation failed', [{ path: 'endsAt', message: 'The end must be after the start' }]);
   }
 }
-
-const isUniqueViolation = (e: unknown): boolean => typeof e === 'object' && e !== null && ((e as { code?: string }).code === '23505' || isUniqueViolation((e as { cause?: unknown }).cause));
 
 export function adminHomeRouter(ctx: AppContext): Router {
   const router = Router();

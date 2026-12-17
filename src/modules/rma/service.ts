@@ -1,3 +1,4 @@
+import { isUniqueViolation } from '../../db/errors.js';
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
@@ -23,7 +24,6 @@ import {
 import { AppError } from '../../lib/errors.js';
 import { pick, type Lang } from '../catalog/i18n.js';
 import { planAllocations } from '../checkout/allocation.js';
-import { pgCode } from '../checkout/serializable.js';
 import { reverseLoyalty } from '../loyalty/award.js';
 import { enqueueOrderNotifications, enqueueRmaNotification } from '../notifications/outbox.js';
 import { assertOrderBranchAction } from '../orders/admin.js';
@@ -231,7 +231,7 @@ export async function createRma(db: Db, user: UserRow, input: RmaCreateInput, no
           sp.insert(rmaRequests).values({ number: newRmaNumber(now), orderId: order.id, userId: user.id, resolution: input.resolution, refundCents, note: input.note ?? null }).returning(),
         );
       } catch (error) {
-        if (pgCode(error) !== '23505') throw error;
+        if (!isUniqueViolation(error)) throw error;
       }
     }
     if (!rma) throw new Error('Could not allocate a return number');

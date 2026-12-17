@@ -1,3 +1,4 @@
+import { isUniqueViolation } from '../../db/errors.js';
 import { asc, eq, inArray, sql } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
@@ -73,11 +74,6 @@ const ratePut = z.object({
   etaEn: z.string().trim().max(60).optional(),
   etaKm: z.string().trim().max(60).optional(),
 });
-
-function isUniqueViolation(error: unknown): boolean {
-  const e = error as { code?: string; cause?: { code?: string } };
-  return e.code === '23505' || e.cause?.code === '23505';
-}
 
 export function adminPricingRouter(ctx: AppContext): Router {
   const router = Router();

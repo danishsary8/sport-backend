@@ -1,3 +1,4 @@
+import { isUniqueViolation } from '../../db/errors.js';
 import { eq, sql } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
@@ -8,7 +9,7 @@ import { AppError } from '../../lib/errors.js';
 import { requireRole } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { assetUrl } from '../catalog/view.js';
-import { imagePath } from './productsRouter.js';
+import { imagePath } from './productSchemas.js';
 
 /**
  * Brands and categories for admins: edit, reorder, delete when unused, with product counts.
@@ -22,9 +23,6 @@ const brandPatch = z.strictObject({ slug: slug.optional(), name: z.string().trim
 const categoryPatch = z.strictObject({ slug: slug.optional(), name: i18n.optional(), parentSlug: slug.nullable().optional() });
 const orderBody = z.strictObject({ ids: z.array(z.string().uuid()).min(1).max(500) });
 const uuid = z.string().uuid();
-
-const isUniqueViolation = (e: unknown): boolean =>
-  typeof e === 'object' && e !== null && ((e as { code?: string }).code === '23505' || isUniqueViolation((e as { cause?: unknown }).cause));
 
 type Kind = 'brand' | 'category';
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];

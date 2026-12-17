@@ -360,3 +360,17 @@ it('rejects stale quotes without ordering, then accepts the reviewed price exact
   await submit(reviewed.quoteVersion, 0, key).expect(201);
   expect((await q('select id from orders')).rowCount).toBe(1);
 });
+
+it('rechecks tier eligibility when an order is placed and never spends an ineligible code', async () => {
+  await q(`insert into promotions (code, name, type, value, scope) values ('SILVER25', 'Silver', 'percent', 25, '{"tier":"silver"}')`);
+  const token = ctx.fake.token({ uid: 'offer-member', phone: '+85512000239' });
+  await request(ctx.app).post('/v1/auth/session').set(bearer(token)).expect(200);
+  await q("insert into loyalty_accounts (user_id, tier) select id, 'silver' from users where firebase_uid = 'offer-member'");
+  await request(ctx.app).post('/v1/cart/items').set(bearer(token)).send({ variantId: v.boot, qty: 1 }).expect(200);
+  const cart = await request(ctx.app).put('/v1/cart/promo').set(bearer(token)).send({ code: 'SILVER25' }).expect(200);
+  expect(cart.body.cart.pricing.promo.applied).toBe(true);
+  await q("update loyalty_accounts set tier = 'bronze' where user_id = (select id from users where firebase_uid = 'offer-member')");
+  const placed = await request(ctx.app).post('/v1/orders').set(bearer(token)).set(idem()).send(guestOrder(address)).expect(201);
+  expect(placed.body.order.pricing.discounts).not.toContainEqual(expect.objectContaining({ kind: 'promo' }));
+  expect((await q("select used_count from promotions where code = 'SILVER25'")).rows[0].used_count).toBe(0);
+});

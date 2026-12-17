@@ -3,16 +3,22 @@ import { sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { AppError } from '../../lib/errors.js';
 import { pick, shopLabel, type Lang } from './i18n.js';
-import { aggregatesCte, catalogQuerySchema, escapeLike, searchCondition, listProducts, resolveFilters } from './listing.js';
+import { catalogQuerySchema, escapeLike, searchCondition, productPage, resolveFilters } from './listing.js';
 import { assetUrl, toCard } from './view.js';
 
 type I18nValue = { en: string; km?: string };
 
-export async function suggest(db: Db, q: string, lang: Lang, assetBase: string, buffer: number) {
+export async function suggest(db: Db, q: string, lang: Lang, assetBase: string) {
   const needle = searchNeedle(q);
   if (!needle) return { products: [], brands: [], categories: [] };
   const pattern = `%${escapeLike(needle)}%`;
-  const cte = aggregatesCte(buffer);
+  // Suggestions only need the minimum active price, independent of availability.
+  const cte = sql`base as (
+    select p.id, p.name_i18n, p.slug, p.search_text, p.flags, c.slug as category_slug, min(v.price_cents) as price
+    from products p join categories c on c.id = p.category_id
+    join variants v on v.product_id = p.id and v.status = 'active'
+    where p.status = 'active' group by p.id, c.slug
+  )`;
   const [products, brands, categories] = await Promise.all([
     db.execute<{ slug: string; name_i18n: I18nValue; path: string | null; price: number }>(sql`
       with ${cte}
@@ -45,8 +51,12 @@ export async function suggest(db: Db, q: string, lang: Lang, assetBase: string, 
   };
 }
 
-export async function menu(db: Db, lang: Lang, buffer: number) {
-  const cte = aggregatesCte(buffer);
+export async function menu(db: Db, lang: Lang) {
+  const cte = sql`base as (
+    select p.id, c.slug as category_slug, b.slug as brand_slug, b.name as brand_name
+    from products p join categories c on c.id = p.category_id join brands b on b.id = p.brand_id
+    where p.status = 'active' and exists (select 1 from variants v where v.product_id = p.id and v.status = 'active')
+  )`;
   const [categories, brands, collections] = await Promise.all([
     db.execute<{ slug: string; name_i18n: I18nValue; n: number }>(sql`
       with ${cte}
@@ -92,7 +102,7 @@ export async function home(db: Db, lang: Lang, assetBase: string, buffer: number
         if (parsed.success) {
           try {
             const filters = await resolveFilters(db, parsed.data);
-            const { rows } = await listProducts(db, filters, { ...parsed.data, buffer });
+            const { rows } = await productPage(db, filters, { ...parsed.data, buffer });
             payload.products = rows.map((r) => toCard(r, lang, assetBase));
           } catch (error) {
             // A rail pointing at a retired collection must not take the whole home page down.

@@ -44,7 +44,16 @@ export async function enqueueOrderNotifications(tx: Exec, event: Template, order
 
 /** Queues an arbitrary message (already-built payload) for one recipient. */
 export async function enqueueMessage(tx: Exec, channel: 'telegram' | 'email', recipient: string, template: Template, payload: OrderNotice): Promise<void> {
-  await tx.insert(notificationOutbox).values({ channel, recipient, template, payload: payload as unknown as Record<string, unknown> });
+  await enqueueMessages(tx, channel, template, [{ recipient, payload }]);
+}
+
+export async function enqueueMessages(
+  tx: Exec, channel: 'telegram' | 'email', template: Template, messages: { recipient: string; payload: OrderNotice }[],
+): Promise<void> {
+  if (!messages.length) return;
+  await tx.insert(notificationOutbox).values(messages.map(({ recipient, payload }) => ({
+    channel, recipient, template, payload: payload as unknown as Record<string, unknown>,
+  })));
 }
 
 /** Return requests go to ops; decisions go to the member (account email, else the order's contact email, plus the order's Telegram chat). */

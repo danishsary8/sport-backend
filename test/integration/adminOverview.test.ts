@@ -40,6 +40,19 @@ beforeEach(async () => {
 });
 
 describe('GET /v1/admin/overview', () => {
+  it('uses the same Phnom Penh midnight boundaries for daily totals and sales', async () => {
+    const today = await order('confirmed', true);
+    const tomorrow = await order('confirmed', true);
+    await q(`update orders set created_at = ((now() at time zone 'Asia/Phnom_Penh')::date +
+      case when id = $1 then 0 else 1 end)::timestamp at time zone 'Asia/Phnom_Penh' where id in ($1, $2)`, [today, tomorrow]);
+    await q('update orders set paid_at = created_at');
+    const overview = await request(ctx.app).get('/v1/admin/overview').set(bearer(admin)).expect(200);
+    expect(overview.body.today).toEqual({ orders: 1, paidOrders: 1, revenueCents: 5250 });
+    const sales = await request(ctx.app).get('/v1/admin/overview/sales').set(bearer(admin)).expect(200);
+    expect(sales.body.totals.paidOrders).toBe(1);
+    expect(sales.body.days.at(-1).revenueCents).toBe(5250);
+  });
+
   it('counts what needs attention', async () => {
     await order('confirmed', true);
     await order('pending_payment', false);

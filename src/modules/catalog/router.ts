@@ -90,9 +90,13 @@ export function catalogRouter(ctx: AppContext): Router {
   const langQuery = z.object({ lang: langSchema });
   const lang = (q: unknown) => (q as { lang: Lang }).lang;
 
+  const readProduct = shareCatalogRead(async ({ slug, language }: { slug: string; language: Lang }) =>
+    productDetail(db, slug, language, ctx.config.assetBaseUrl, await safetyBuffer(db)));
+  const readSuggestions = shareCatalogRead(async ({ q, language }: { q: string; language: Lang }) =>
+    suggest(db, q, language, ctx.config.assetBaseUrl));
+
   router.get('/catalog/products/:slug', validate({ query: langQuery }), async (req, res) => {
-    const buffer = await safetyBuffer(db);
-    const product = await productDetail(db, String(req.params.slug), lang(req.query), ctx.config.assetBaseUrl, buffer);
+    const product = await readProduct({ slug: String(req.params.slug), language: lang(req.query) });
     res.setHeader('Cache-Control', PUBLIC_CACHE);
     res.json({ product });
   });
@@ -102,7 +106,7 @@ export function catalogRouter(ctx: AppContext): Router {
     validate({ query: z.object({ q: z.string().trim().min(2).max(60), lang: langSchema }) }),
     async (req, res) => {
       const { q } = req.query as unknown as { q: string };
-      const result = await suggest(db, q, lang(req.query), ctx.config.assetBaseUrl, await safetyBuffer(db));
+      const result = await readSuggestions({ q, language: lang(req.query) });
       res.setHeader('Cache-Control', PUBLIC_CACHE);
       res.json(result);
     },
@@ -121,7 +125,7 @@ export function catalogRouter(ctx: AppContext): Router {
     });
   });
 
-  const readMenu = shareCatalogRead(async (language) => menu(db, language, await safetyBuffer(db)));
+  const readMenu = shareCatalogRead(async (language) => menu(db, language));
   const readHome = shareCatalogRead(async (language) => home(db, language, ctx.config.assetBaseUrl, await safetyBuffer(db)));
 
   router.get('/catalog/menu', validate({ query: langQuery }), async (req, res) => {

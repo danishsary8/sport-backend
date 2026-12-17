@@ -145,10 +145,14 @@ export async function createRma(db: Db, user: UserRow, input: RmaCreateInput, no
     const byId = new Map(items.map((i) => [i.id, i]));
     const delivered = order.deliveredAt && (order.status === 'delivered' || order.status === 'completed') ? order.deliveredAt : null;
 
-    const already = await tx.execute<{ order_item_id: string; qty: number }>(sql`
-      select i.order_item_id, sum(i.qty)::int as qty from rma_items i join rma_requests r on r.id = i.rma_id
+    const already = await tx.execute<{ order_item_id: string; qty: number; refund_qty: number; cents: number }>(sql`
+      select i.order_item_id, sum(i.qty)::int as qty,
+        coalesce(sum(i.qty) filter (where r.resolution <> 'size_exchange'), 0)::int as refund_qty,
+        sum(i.refund_cents)::int as cents
+      from rma_items i join rma_requests r on r.id = i.rma_id
       where r.order_id = ${order.id} and r.status in ('requested', 'approved') group by i.order_item_id`);
-    const used = new Map(already.rows.map((r) => [r.order_item_id, r.qty]));
+    const used = new Map(already.rows.map((r) => [r.order_item_id, r]));
+    const quoted = new Map<string, number>();
     const requested = new Map<string, number>();
 
     const problems: { orderItemId: string; reason: ReturnProblem }[] = [];
@@ -179,7 +183,9 @@ export async function createRma(db: Db, user: UserRow, input: RmaCreateInput, no
         fail('non_returnable');
         continue;
       }
-      const prior = (used.get(item.id) ?? 0) + (requested.get(item.id) ?? 0);
+      const previous = used.get(item.id);
+      const pendingQty = requested.get(item.id) ?? 0;
+      const prior = (previous?.qty ?? 0) + pendingQty;
       const total = prior + line.qty;
       if (total > item.qty) {
         fail('qty_exceeded');
@@ -205,7 +211,14 @@ export async function createRma(db: Db, user: UserRow, input: RmaCreateInput, no
         }
         accepted.push({ line, item, refund: 0, exchange: plan.allocations.map((a) => ({ branchId: a.branchId, qty: a.qty })) });
       } else {
-        accepted.push({ line, item, refund: refundForLine(item.lineTotalCents, item.qty, line.qty, prior) });
+        // Rejected requests can leave a gap in the original rounding sequence.
+        // Deduct the actual outstanding cents, keeping exchanges out of monetary shares.
+        const refundQty = (previous?.refund_qty ?? 0) + pendingQty + line.qty;
+        const target = refundForLine(item.lineTotalCents, item.qty, refundQty);
+        const inRequest = quoted.get(item.id) ?? 0;
+        const refund = Math.max(0, target - (previous?.cents ?? 0) - inRequest);
+        quoted.set(item.id, inRequest + refund);
+        accepted.push({ line, item, refund });
       }
     }
     if (problems.length > 0) throw new AppError('return_not_allowed', 400, "Some items can't be returned", problems);

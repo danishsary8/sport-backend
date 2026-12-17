@@ -63,6 +63,18 @@ beforeEach(async () => {
 });
 
 describe('refunds', () => {
+  it('returns the remaining odd cent when an earlier request was rejected', async () => {
+    const order = await deliveredOrder([{ variantId: v.jerseyM, qty: 2 }]);
+    const item = order.items[0];
+    await q('update order_items set discount_cents = 1, line_total_cents = 6999 where id = $1', [item.id]);
+    const submit = () => ask({ orderNumber: order.number, resolution: 'refund', items: [{ orderItemId: item.id, qty: 1, reason: 'Too small' }] }).expect(201);
+    const first = (await submit()).body.return;
+    const second = (await submit()).body.return;
+    await request(ctx.app).post(`/v1/admin/returns/${first.number}/decision`).set(bearer(admin)).send({ decision: 'reject', note: 'Incorrect request' }).expect(200);
+    const replacement = (await submit()).body.return;
+    expect(second.refundCents + replacement.refundCents).toBe(6999);
+  });
+
   it('reverses the entire original award across two fractional refunds', async () => {
     await q('update variants set price_cents = 3505 where id = $1', [v.jerseyM]);
     const order = await deliveredOrder([{ variantId: v.jerseyM, qty: 2 }]);

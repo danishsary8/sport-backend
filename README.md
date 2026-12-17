@@ -199,3 +199,11 @@ test/                     unit + integration
 <br/>
 <sub>Made in Phnom Penh 🇰🇭 · frontend: <a href="https://github.com/danishsary8/sport-heaven">sport-heaven</a></sub>
 </div>
+
+### Catalog validation and database errors
+
+Product write schemas live in `src/modules/admin/productSchemas.ts`. Product and taxonomy routes share the image path validator. Keep list and CSV query filters together in `productsRouter.ts` so both surfaces select the same records.
+
+Use `postgresError` from `src/db/errors.ts` to read the SQLSTATE and constraint from a wrapped driver error. Use `isUniqueViolation` for a duplicate key. The caller owns the response or retry policy. Rethrow unrelated errors so the normal error middleware handles them.
+
+Run `npm test -- databaseErrors adminCatalog` against a disposable test database when changing these rules.

@@ -1,3 +1,17 @@
+import { isUniqueViolation, postgresError } from '../../db/errors.js';
+import {
+  UUID,
+  variantInput,
+  createSchema,
+  patchSchema,
+  variantPatchSchema,
+  allPricesSchema,
+  colorInput,
+  imagesInput,
+  bulkSchema,
+  brandInput,
+  categoryInput,
+} from './productSchemas.js';
 import { and, asc, count, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { priceRounder } from '../catalog/price.js';
 import express, { Router, type Request, type RequestHandler } from 'express';
@@ -26,79 +40,6 @@ import { sizeSort } from '../catalog/sizes.js';
 import { skuBase } from '../catalog/sku.js';
 import type { Tx } from '../stock/service.js';
 
-/** Catalog image paths are relative to ASSET_BASE_URL: no scheme, no leading slash, no "..". */
-export const imagePath = z
-  .string()
-  .trim()
-  .min(1)
-  .max(300)
-  .regex(/^[a-z0-9][a-z0-9/_.-]*$/, 'Use a relative path like catalog/name.jpg (lowercase letters, digits, / _ . -)')
-  .refine((p) => !p.split('/').includes('..'), 'Must not contain ".."');
-
-
-const i18n = z.object({ en: z.string().trim().min(1).max(500), km: z.string().trim().max(500).optional() });
-const slug = z.string().trim().min(2).max(120).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Use lowercase letters, numbers and dashes');
-const priceCents = z.number().int().min(0).max(10_000_000);
-/** A "was" price is kept exactly as entered. */
-const wasCents = z.number().int().min(0).max(10_000_000);
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const comparePriceOk = (v: { priceCents?: number; compareAtCents?: number | null }) =>
-  v.compareAtCents === undefined || v.compareAtCents === null || v.priceCents === undefined || v.compareAtCents > v.priceCents;
-const compareMessage = { message: 'Compare-at price must be higher than the price', path: ['compareAtCents'] };
-
-const variantInput = z
-  .object({
-    color: z.string().trim().min(1).max(80),
-    size: z.string().trim().min(1).max(40),
-    sku: z.string().trim().min(2).max(40).regex(/^[A-Z0-9-]+$/, 'Use A-Z, 0-9 and dashes').optional(),
-    priceCents,
-    compareAtCents: wasCents.nullable().optional(),
-  })
-  .refine(comparePriceOk, compareMessage);
-
-const productFields = {
-  brandSlug: slug,
-  categorySlug: slug,
-  name: i18n,
-  shortName: i18n.nullable(),
-  description: i18n.nullable(),
-  highlights: z.array(z.string().trim().min(1).max(200)).max(12),
-  specs: z.record(z.string(), z.string().max(300)),
-  attributes: z.record(z.string(), z.unknown()),
-  flags: z.record(z.string(), z.boolean()),
-  isCustomizable: z.boolean(),
-  heroTagline: z.string().trim().max(120).nullable(),
-  status: z.enum(PRODUCT_STATUSES),
-};
-
-const createSchema = z.object({
-  slug,
-  ...productFields,
-  shortName: productFields.shortName.optional(),
-  description: productFields.description.optional(),
-  highlights: productFields.highlights.default([]),
-  specs: productFields.specs.default({}),
-  attributes: productFields.attributes.default({}),
-  flags: productFields.flags.default({}),
-  isCustomizable: productFields.isCustomizable.default(false),
-  heroTagline: productFields.heroTagline.optional(),
-  status: productFields.status.default('draft'),
-  colors: z.array(z.object({ name: z.string().trim().min(1).max(80), swatchHex: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() })).min(1).max(20),
-  variants: z.array(variantInput).min(1).max(100),
-  images: z.array(z.object({ path: imagePath, color: z.string().trim().max(80).optional(), alt: z.string().max(200).optional() })).max(30).default([]),
-});
-
-const patchSchema = z
-  .object(productFields)
-  .partial()
-  .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to update' });
-
-const variantPatchSchema = z
-  .object({ priceCents, compareAtCents: wasCents.nullable(), status: z.enum(['active', 'inactive']) })
-  .partial()
-  .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to update' });
-
 const listSchema = z.object({
   q: z.string().trim().max(100).optional(),
   status: z.enum(PRODUCT_STATUSES).optional(),
@@ -125,7 +66,7 @@ type ProductFilterInput = {
   ids?: string[];
 } & Partial<Record<(typeof SUBTYPE_KEYS)[number], string>>;
 
-export function productFilter({ q, status, category, brand, ids, ...subtypes }: ProductFilterInput): SQL | undefined {
+function productFilter({ q, status, category, brand, ids, ...subtypes }: ProductFilterInput): SQL | undefined {
   const conditions: SQL[] = [];
   // By the product's own brand id, so it works however the query joins brands (list, exports).
   if (brand) conditions.push(sql`${products.brandId} in (select b2.id from brands b2 where b2.slug = ${brand})`);
@@ -167,7 +108,6 @@ const exportSchema = listSchema.omit({ page: true, pageSize: true }).extend({
     .optional(),
 });
 
-const allPricesSchema = z.object({ priceCents, compareAtCents: wasCents.nullable().optional() });
 
 function invalid(path: string, message: string) {
   return new AppError('validation_failed', 400, 'Validation failed', [{ path, message }]);
@@ -216,14 +156,8 @@ async function addVariant(
 }
 
 /** Translates unique-constraint failures into clear 409s. */
-function isUniqueViolation(error: unknown): boolean {
-  const e = error as { code?: string; cause?: { code?: string } };
-  return (e.code ?? e.cause?.code) === '23505';
-}
-
 function mapUnique(error: unknown): never {
-  const e = error as { code?: string; constraint?: string; cause?: { code?: string; constraint?: string } };
-  const pg = e.code ? e : e.cause;
+  const pg = postgresError(error);
   if (pg?.code === '23505') {
     if (pg.constraint?.includes('slug')) throw new AppError('slug_taken', 409, 'That product URL is already used');
     if (pg.constraint?.includes('sku')) throw new AppError('sku_taken', 409, 'That SKU is already used');
@@ -491,7 +425,6 @@ export function adminProductsRouter(ctx: AppContext): Router {
   });
 
   // ---- Colours and photos after creation -------------------------------------------------------------
-  const colorInput = z.object({ name: z.string().trim().min(1).max(80), swatchHex: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional() });
   const productIdOf = (req: Request): string => {
     const id = String(req.params.id);
     if (!UUID.test(id)) throw new AppError('not_found', 404, 'Product not found');
@@ -566,9 +499,6 @@ export function adminProductsRouter(ctx: AppContext): Router {
     res.json({ product: await adminView(db, id, ctx.config.assetBaseUrl) });
   });
 
-  const imagesInput = z.object({
-    images: z.array(z.object({ path: imagePath, color: z.string().trim().max(80).optional(), alt: z.string().max(200).optional() })).max(30),
-  });
   router.put('/admin/products/:id/images', ...admin, validate({ body: imagesInput }), async (req, res) => {
     const id = productIdOf(req);
     const { images } = req.body as z.infer<typeof imagesInput>;
@@ -591,14 +521,6 @@ export function adminProductsRouter(ctx: AppContext): Router {
 
   // ---- Bulk changes ----------------------------------------------------------------------------------------
   // One request, one transaction: every selected product changes, or none does.
-  const FLAG_KEYS = ['featured', 'bestSeller', 'newArrival', 'limitedEdition', 'signatureEdition', 'heroSpotlight'] as const;
-  const bulkSchema = z.discriminatedUnion('action', [
-    z.object({ action: z.literal('sale'), ids: z.array(z.string().uuid()).min(1).max(500), percent: z.number().int().min(5).max(90) }),
-    z.object({ action: z.literal('endSale'), ids: z.array(z.string().uuid()).min(1).max(500) }),
-    z.object({ action: z.literal('category'), ids: z.array(z.string().uuid()).min(1).max(500), category: slug }),
-    z.object({ action: z.literal('brand'), ids: z.array(z.string().uuid()).min(1).max(500), brand: slug }),
-    z.object({ action: z.literal('flag'), ids: z.array(z.string().uuid()).min(1).max(500), flag: z.enum(FLAG_KEYS), on: z.boolean() }),
-  ]);
   router.post('/admin/products/bulk', ...admin, validate({ body: bulkSchema }), async (req, res) => {
     const body = req.body as z.infer<typeof bulkSchema>;
     const ids = [...new Set(body.ids)];
@@ -647,7 +569,6 @@ export function adminProductsRouter(ctx: AppContext): Router {
     res.json({ brands: await db.select().from(brands).orderBy(asc(brands.sort), asc(brands.name)) });
   });
 
-  const brandInput = z.object({ slug, name: z.string().trim().min(1).max(80), logoPath: imagePath.nullable().optional() });
   router.post('/admin/brands', ...admin, validate({ body: brandInput }), async (req, res) => {
     const input = req.body as z.infer<typeof brandInput>;
     const [brand] = await db
@@ -666,7 +587,6 @@ export function adminProductsRouter(ctx: AppContext): Router {
     res.json({ categories: await db.select().from(categories).orderBy(asc(categories.sort), asc(categories.slug)) });
   });
 
-  const categoryInput = z.object({ slug, name: i18n, parentSlug: slug.nullable().optional() });
   router.post('/admin/categories', ...admin, validate({ body: categoryInput }), async (req, res) => {
     const input = req.body as z.infer<typeof categoryInput>;
     const parentId = input.parentSlug ? await idOf(db, categories, input.parentSlug, 'parentSlug') : null;

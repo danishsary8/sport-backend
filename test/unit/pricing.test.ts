@@ -196,6 +196,16 @@ describe('delivery', () => {
     });
   });
 
+  it('preserves free-delivery codes on zero-fee routes and unavailable quotes', () => {
+    for (const rate of [{ feeCents: 0, freeOverCents: 5000 }, null]) {
+      expect(price({ lines: [jersey()], promo: PPFREE, delivery: { ...PP, rate } })).toMatchObject({
+        shippingCents: rate ? 0 : null,
+        freeDeliveryRemainingCents: null,
+        promo: { applied: false },
+      });
+    }
+  });
+
   it('applies PPFREE only to Phnom Penh delivery', () => {
     expect(price({ lines: [jersey()], promo: PPFREE, delivery: PP })).toMatchObject({ shippingCents: 0, promo: { applied: true } });
     expect(price({ lines: [jersey()], promo: PPFREE, delivery: COURIER })).toMatchObject({

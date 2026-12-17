@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Database } from '../../src/db/client.js';
 import { bearer, memberApp } from '../helpers/app.js';
 import { setProductStock, withCatalog } from '../helpers/catalog.js';
-import { JERSEY, payOrder, phnomPenhAddress, placeGuestOrder, variantId } from '../helpers/checkout.js';
+import { JERSEY, payOrder, phnomPenhAddress, placeGuestOrder, staffToken, variantId } from '../helpers/checkout.js';
 import { closeTestDb, testDb } from '../helpers/db.js';
 
 let database: Database;
@@ -197,6 +197,13 @@ it('reconciles split merchandise down to the cent in each breakdown and product 
     const csv = await get('/reports/sales.csv' + query + '&type=products').expect(200);
     expect(csv.text.trim()).toMatch(new RegExp(',1,0[.]' + store.revenueCents + '$'));
   }
+  await q("update orders set paid_at = case when id=$1 then now() else '2022-01-01'::timestamptz end where payment_status='paid'", [order]);
+  for (const store of all.byBranch) {
+    const token = await staffToken(ctx.app, database, ctx.fake, 'sales-' + store.id, 'staff', store.id);
+    const overview = (await get('/overview/sales', token).expect(200)).body;
+    expect(overview.topProducts[0]).toMatchObject({ qty: 1, revenueCents: store.revenueCents });
+    expect(overview.byCategory[0].revenueCents).toBe(store.revenueCents);
+  }
 });
 
 it('keeps aggregate cents above the signed integer limit', async () => {
@@ -204,6 +211,9 @@ it('keeps aggregate cents above the signed integer limit', async () => {
   const report = (await get('/reports/sales?from=2023-03-01&to=2023-03-01').expect(200)).body;
   expect(report.totals.revenueCents).toBe(3000000000);
   expect(report.days[0].revenueCents).toBe(3000000000);
+  await q("update orders set paid_at=now() where paid_at='2023-03-01 10:00+07'");
+  expect((await get('/overview').expect(200)).body.today.revenueCents).toBeGreaterThanOrEqual(3000000000);
+  expect((await get('/overview/sales').expect(200)).body.totals.revenueCents).toBeGreaterThanOrEqual(3000000000);
 });
 
 it('rejects an oversized CSV before writing and streams exact-limit results across batches', async () => {

@@ -14,10 +14,13 @@ export async function refreshPayment(
   deps: { db: Db; payments: PaymentProvider; now: () => Date; logger?: Logger },
   payment: PaymentRow,
   opts: { minIntervalMs?: number; source?: ConfirmSource } = {},
-): Promise<PaymentRow> {
+): Promise<boolean> {
   const now = deps.now();
   // Bakong allows 100 checks a day per token, so a pending payment is checked at most every 10 seconds.
   const minInterval = opts.minIntervalMs ?? 10_000;
+  // Avoid an UPDATE on most browser polls. The conditional write still arbitrates concurrent checks.
+  const cutoff = new Date(now.getTime() - minInterval);
+  if (payment.lastCheckedAt && payment.lastCheckedAt >= cutoff) return false;
   const claimed = await deps.db
     .update(payments)
     .set({ lastCheckedAt: now })
@@ -26,14 +29,15 @@ export async function refreshPayment(
         eq(payments.id, payment.id),
         // Cancelled attempts too: an old QR can still be paid, and that payment must be accepted.
         inArray(payments.status, ['pending', 'cancelled', 'expired', 'declined']),
-        or(isNull(payments.lastCheckedAt), lt(payments.lastCheckedAt, new Date(now.getTime() - minInterval))),
+        or(isNull(payments.lastCheckedAt), lt(payments.lastCheckedAt, cutoff)),
       ),
     )
     .returning({ id: payments.id });
   if (claimed.length > 0) {
     try {
       const check = await deps.payments.checkTransaction(payment.providerTranId, { raw: payment.raw });
-      await applyProviderResult(deps, payment.providerTranId, check, opts.source ?? 'poll');
+      // The claim already recorded this pending check. No order locks are needed.
+      if (check.status !== 'pending') await applyProviderResult(deps, payment.providerTranId, check, opts.source ?? 'poll');
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
       // The customer just keeps seeing "not paid yet"; the reason goes to the server log so it can be fixed.
@@ -44,6 +48,5 @@ export async function refreshPayment(
       );
     }
   }
-  const [fresh] = await deps.db.select().from(payments).where(eq(payments.id, payment.id));
-  return fresh ?? payment;
+  return claimed.length > 0;
 }

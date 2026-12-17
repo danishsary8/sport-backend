@@ -51,7 +51,7 @@ describe('GET /v1/orders/:number/payment-status', () => {
     await request(ctx.app).get(`/v1/orders/${placed.body.order.number}/payment-status`).set(bearer(other)).expect(404);
   });
 
-  it('asks the payment service at most once every 5 seconds', async () => {
+  it('asks the payment service at most once every 10 seconds', async () => {
     const { body } = await placeGuestOrder(ctx.app, address, { variantId: jerseyM, qty: 1 });
     const before = ctx.payments.checkCalls;
     for (let i = 0; i < 3; i++) {
@@ -85,6 +85,19 @@ describe('POST /v1/orders/:number/payments', () => {
     const rows = (await q('select attempt, status from payments order by attempt')).rows;
     expect(rows.at(-1)).toEqual({ attempt: 3, status: 'pending' });
     expect(rows.filter((r) => r.status === 'pending')).toHaveLength(1);
+  });
+
+  it('returns the new attempt when the customer switches methods during a provider check', async () => {
+    const { body } = await placeGuestOrder(ctx.app, address, { variantId: jerseyM, qty: 1 });
+    const path = `/v1/orders/${body.order.number}`;
+    ctx.payments.checkTransaction = async () => {
+      await request(ctx.app).post(path + '/payments')
+        .send({ method: 'card', contactPhone: '+855 12 345 678', orderAccessToken: body.orderAccessToken })
+        .expect(201);
+      return { status: 'pending', amountCents: null, raw: null };
+    };
+    const res = await request(ctx.app).get(path + '/payment-status').set('x-order-token', body.orderAccessToken!).expect(200);
+    expect(res.body.latestPayment).toMatchObject({ attempt: 2, method: 'card', status: 'pending' });
   });
 
   it('switches to card and cancels the old QR', async () => {

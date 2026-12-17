@@ -1,5 +1,5 @@
 import { restoreOrderCredit } from '../modules/credit/service.js';
-import { and, asc, eq, gt, inArray, isNotNull, lt, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Database } from '../db/client.js';
 import { auditLog, carts, idempotencyKeys, paymentWebhookEvents, orderItemAllocations, orderItems, orders, payments, promotions, type OrderStatus } from '../db/schema/index.js';
 import { AppError, safeError } from '../lib/errors.js';
@@ -124,7 +124,7 @@ export async function expireOrder(deps: Omit<SweepDeps, 'notifiers' | 'logger'>,
     }
     return tx
       .update(payments)
-      .set({ status: 'expired', updatedAt: sql`now()` })
+      .set({ status: 'expired', ...(!unverified && { lastCheckedAt: now }), updatedAt: sql`now()` })
       .where(and(eq(payments.orderId, orderId), eq(payments.status, 'pending')))
       .returning({ tranId: payments.providerTranId });
   });
@@ -183,30 +183,38 @@ export async function sweepOnce(input: SweepDeps & { shouldStop?: () => boolean 
       }
 
       try {
+        const activeInterval = 2 * 60_000;
+        const lateInterval = 10 * 60_000;
+        const dueForCheck = (interval: number) =>
+          or(isNull(payments.lastCheckedAt), lt(payments.lastCheckedAt, new Date(now.getTime() - interval)));
+        // Expiring orders get an unconditional provider check in expireOrder below.
         const due = await db
           .select({ payment: payments })
           .from(payments)
           .innerJoin(orders, eq(orders.id, payments.orderId))
-          .where(and(inArray(payments.status, ['pending', 'cancelled']), eq(orders.status, 'pending_payment')))
+          .where(and(inArray(payments.status, ['pending', 'cancelled']), eq(orders.status, 'pending_payment'),
+            or(isNull(orders.reservedUntil), gte(orders.reservedUntil, now)), dueForCheck(activeInterval)))
           .orderBy(sql`${payments.lastCheckedAt} asc nulls first`)
           .limit(50);
         for (const { payment } of due) {
           if (stopping()) break;
-          await refreshPayment({ db, payments: deps.payments, now: deps.now, logger: deps.logger }, payment, { minIntervalMs: 2 * 60_000, source: 'sweeper' });
-          result.checked += 1;
+          const checked = await refreshPayment({ db, payments: deps.payments, now: deps.now, logger: deps.logger }, payment,
+            { minIntervalMs: activeInterval, source: 'sweeper' });
+          if (checked) result.checked += 1;
         }
         // Safety net for late payments: attempts of orders that expired in the last day, every 10 minutes.
         const late = await db
           .select({ payment: payments })
           .from(payments)
           .innerJoin(orders, eq(orders.id, payments.orderId))
-          .where(and(inArray(payments.status, ['expired', 'cancelled']), eq(orders.status, 'expired'), gt(orders.updatedAt, new Date(now.getTime() - 86_400_000))))
+          .where(and(inArray(payments.status, ['expired', 'cancelled']), eq(orders.status, 'expired'), gt(orders.updatedAt, new Date(now.getTime() - 86_400_000)), dueForCheck(lateInterval)))
           .orderBy(sql`${payments.lastCheckedAt} asc nulls first`)
           .limit(50);
         for (const { payment } of late) {
           if (stopping()) break;
-          await refreshPayment({ db, payments: deps.payments, now: deps.now, logger: deps.logger }, payment, { minIntervalMs: 10 * 60_000, source: 'sweeper' });
-          result.checked += 1;
+          const checked = await refreshPayment({ db, payments: deps.payments, now: deps.now, logger: deps.logger }, payment,
+            { minIntervalMs: lateInterval, source: 'sweeper' });
+          if (checked) result.checked += 1;
         }
       } catch (error) {
         deps.logger.error({ err: safeError(error) }, 'Sweeper: payment checks failed');

@@ -48,6 +48,18 @@ beforeEach(async () => {
 });
 
 describe('sweepOnce', () => {
+  it('skips recent checks and probes an expiring reservation only once', async () => {
+    await placeGuestOrder(ctx.app, address, { variantId: jerseyM, qty: 1 });
+    const before = ctx.payments.checkCalls;
+    expect((await sweepOnce(deps())).checked).toBe(1);
+    expect((await sweepOnce(deps(MIN))).checked).toBe(0);
+    expect(ctx.payments.checkCalls - before).toBe(1);
+    const expired = await sweepOnce(deps(31 * MIN));
+    expect(expired.expired).toBe(1);
+    expect(ctx.payments.checkCalls - before).toBe(2);
+    expect((await sweepOnce(deps(32 * MIN))).checked).toBe(0);
+  });
+
   it('expires an unpaid order after its hold, releasing stock and the promo use', async () => {
     const { agent } = await placeGuestOrder(ctx.app, address, { variantId: jerseyM, qty: 1 }).then(async (r) => r);
     void agent;

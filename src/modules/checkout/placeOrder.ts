@@ -1,3 +1,4 @@
+import { isUniqueViolation } from '../../db/errors.js';
 import { publicCount } from '../catalog/availability.js';
 import { and, eq, sql } from 'drizzle-orm';
 import type { Config } from '../../config/env.js';
@@ -39,7 +40,7 @@ import type { PlaceOrderInput } from './orderInput.js';
 import { signOrderToken } from './orderToken.js';
 import { startPaymentAttempt } from './paymentAttempt.js';
 import { pricedCheckout, quoteVersion } from './pricing.js';
-import { pgCode, withSerializable } from './serializable.js';
+import { withSerializable } from './serializable.js';
 import { creditToUse, lockCredit } from '../credit/service.js';
 import { settleWithoutPayment } from '../payments/confirm.js';
 
@@ -123,7 +124,7 @@ async function insertOrderWithFreshNumber(tx: Tx, values: Omit<typeof orders.$in
       const [row] = await tx.transaction(async (sp) => sp.insert(orders).values({ ...values, number }).returning());
       return row!;
     } catch (error) {
-      if (pgCode(error) !== '23505') throw error;
+      if (!isUniqueViolation(error)) throw error;
     }
   }
   throw new Error('Could not allocate a unique order number');

@@ -15,6 +15,7 @@ import { exportCsv } from './exportCsv.js';
  */
 
 const query = z.object({
+  mode: z.enum(['low', 'forecast']).default('low'),
   branch: z.string().trim().max(40).optional(),
   threshold: z.coerce.number().int().min(0).max(100).optional(),
   days: z.coerce.number().int().min(7).max(180).default(30),
@@ -36,6 +37,7 @@ type ReorderRow = {
   available: number;
   sold: number;
   perDay: number;
+  demand: number;
   daysLeft: number | null;
   suggested: number;
 };
@@ -60,6 +62,9 @@ export function adminReorderRouter(ctx: AppContext): Router {
     const threshold = q.threshold ?? (setting.rows[0]?.units || DEFAULT_LOW_STOCK_UNITS);
     const inBranch = (col: string) => (branch ? sql`and ${sql.raw(col)} = ${branch}` : sql``);
 
+    // Forecast includes fast sellers above the low-stock line. Ignore idle sizes
+    // here because the sales history gives us no signal for future demand.
+    const forecast = q.mode === 'forecast';
     const metrics = sql`
       with avail as (
         select s.variant_id, greatest(coalesce(sum(s.on_hand - s.reserved), 0), 0)::int as available
@@ -67,7 +72,7 @@ export function adminReorderRouter(ctx: AppContext): Router {
       ), sold as (
         select m.variant_id, coalesce(sum(-m.delta_on_hand), 0)::int as sold
         from stock_movements m
-        where m.reason in ('order_commit', 'store_sale', 'order_cancel') and m.created_at >= now() - make_interval(days => ${q.days}::int) ${inBranch('m.branch_id')}
+        where m.reason in ('order_commit', 'store_sale', 'order_cancel') and m.created_at <= now() and m.created_at >= now() - make_interval(days => ${q.days}::int) ${inBranch('m.branch_id')}
         group by m.variant_id
       ), sizes as (
         select v.id as "variantId", p.id as "productId", coalesce(p.name_i18n->>'en', p.slug) as name, p.slug, b.name as brand,
@@ -77,22 +82,25 @@ export function adminReorderRouter(ctx: AppContext): Router {
         left join brands b on b.id = p.brand_id
         left join avail a on a.variant_id = v.id
         left join sold sd on sd.variant_id = v.id
-        where v.status = 'active' and coalesce(a.available, 0) <= ${threshold}
-      ), metrics as (
+        where v.status = 'active' ${forecast ? sql`and sd.sold > 0` : sql`and coalesce(a.available, 0) <= ${threshold}`}
+      ), estimates as (
         select *, round(sold::numeric / ${q.days}, 2)::float8 as "perDay",
-          (available * ${q.days}) / nullif(sold, 0) as "daysLeft",
+          floor(available::numeric * ${q.days} / nullif(sold, 0))::float8 as "daysLeft",
+          ceil(sold::numeric * ${q.cover} / ${q.days})::float8 as demand,
           ${suggestQty(q.days, q.cover, threshold)} as suggested
         from sizes
+      ), metrics as (
+        select * from estimates ${forecast ? sql`where suggested > 0` : sql``}
       )`;
     // Filter only after calculating demand. A unique tie-breaker keeps pages stable.
     const order = sql`order by "daysLeft" nulls last, sold desc, available, name, size_sort, "variantId"`;
-    const columns = sql`"variantId", "productId", name, slug, brand, size, sku, available, sold, "perDay", "daysLeft", suggested`;
+    const columns = sql`"variantId", "productId", name, slug, brand, size, sku, available, sold, "perDay", "daysLeft", demand, suggested`;
     if (q.format === 'csv') {
       await exportCsv<ReorderRow>(db, res, {
         query: sql`${metrics} select ${columns} from metrics ${order}`,
         filename: `sport-heaven-reorder-${branch ?? 'all-stores'}.csv`,
-        header: ['Product', 'Brand', 'Size', 'SKU', 'Available', `Sold (last ${q.days} days)`, 'Days left', 'Suggested order'],
-        values: (r) => [r.name, r.brand ?? '', r.size, r.sku, String(r.available), String(r.sold), r.daysLeft === null ? '' : String(r.daysLeft), String(r.suggested)],
+        header: ['Product', 'Brand', 'Size', 'SKU', 'Available', `Sold (last ${q.days} days)`, 'Days left', ...(forecast ? [`Forecast units (${q.cover} days)`] : []), 'Suggested order'],
+        values: (r) => [r.name, r.brand ?? '', r.size, r.sku, String(r.available), String(r.sold), r.daysLeft === null ? '' : String(r.daysLeft), ...(forecast ? [String(r.demand)] : []), String(r.suggested)],
       });
       return;
     }
@@ -127,7 +135,7 @@ export function adminReorderRouter(ctx: AppContext): Router {
     const summary = result.rows[0]!;
     res.json({
       ...summary, total: summary.counts[q.priority], page: q.page, pageSize: q.pageSize,
-      threshold, days: q.days, cover: q.cover, branch: branch ?? null,
+      mode: q.mode, threshold, days: q.days, cover: q.cover, branch: branch ?? null,
     });
   });
 

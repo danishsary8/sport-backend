@@ -129,6 +129,9 @@ export async function pricedCheckout(db: Exec, cart: CartRow | undefined, opts: 
     id: cart?.id ?? null,
     lines,
     pricing,
+    ...(cart && lines.length && (opts.now ?? new Date()).getTime() - cart.updatedAt.getTime() >= 86_400_000
+      ? { recoverableSince: cart.updatedAt.toISOString() }
+      : {}),
     promoCode: cart?.promoCode ?? null,
     checkoutReady: lines.length > 0 && lines.every((l) => l.problem === null) && pricing.shippingCents !== null,
     deliveryFromCents: from.rows[0]?.fee ?? null,

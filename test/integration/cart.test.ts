@@ -43,6 +43,15 @@ const PRINT = { name: 'dara', number: 10, patch: 'cpl' };
 type Line = { id: string; size: string; qty: number; maxQty: number; problem: string | null; printFeeCents: number; customPrint: unknown; unitPriceCents: number };
 
 describe('guest cart', () => {
+  it('offers recovery only after a day without changes', async () => {
+    const agent = request.agent(ctx.app);
+    const add = () => agent.post('/v1/cart/items').send({ variantId: v.jerseyM, qty: 1 }).expect(200);
+    expect((await add()).body.cart.recoverableSince).toBeUndefined();
+    await q("update carts set updated_at = now() - interval '25 hours'");
+    expect((await agent.get('/v1/cart')).body.cart.recoverableSince).toEqual(expect.any(String));
+    expect((await add()).body.cart.recoverableSince).toBeUndefined();
+  });
+
   it('reading an empty cart sets no cookie', async () => {
     const res = await request(ctx.app).get('/v1/cart');
     expect(res.status).toBe(200);

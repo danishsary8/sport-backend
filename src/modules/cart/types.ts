@@ -31,6 +31,7 @@ export interface CartView {
   id: string | null;
   lines: CartLineView[];
   pricing: Breakdown;
+  recoverableSince?: string;
   promoCode: string | null;
   checkoutReady: boolean;
   /** The lowest delivery fee, to show before a method is chosen (null when no delivery is set up). */

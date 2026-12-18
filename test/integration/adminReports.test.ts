@@ -162,14 +162,17 @@ it('counts restored order credit separately from a late payment and ignores good
 
 it('compares distinct buyers across adjacent Phnom Penh days and sums repeat takings', async () => {
   let repeatRevenueCents = 0;
+  let previous = 0;
   for (const hour of [16, 17, 18]) {
     const { body } = await placeGuestOrder(ctx.app, await phnomPenhAddress(database), { variantId: await variantId(database, JERSEY), qty: 1 });
     await payOrder(ctx.app, body.payment!.tranId);
     await q('update orders set paid_at = $1 where number = $2', [`2022-01-01 ${hour}:00:00+00`, body.order.number]);
-    if (hour >= 17) repeatRevenueCents += body.order.pricing.totalCents;
+    if (hour === 16) previous = body.order.pricing.totalCents;
+    else repeatRevenueCents += body.order.pricing.totalCents;
   }
   const path = '/reports/sales?from=2022-01-02&to=2022-01-02';
   const report = (await get(path).expect(200)).body;
+  expect(report.previousPeriod).toEqual({ orders: 1, revenueCents: previous, averageOrderCents: previous });
   expect(report.purchasing).toEqual({ previousCustomers: 1, retainedCustomers: 1, repeatCustomers: 1, repeatRevenueCents });
   expect(report.days).toEqual([{ date: '2022-01-02', orders: 2, revenueCents: repeatRevenueCents }]);
   expect((await get(path + '&branch=absent').expect(200)).body.purchasing).toEqual({

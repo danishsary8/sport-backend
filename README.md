@@ -207,3 +207,9 @@ Product write schemas live in `src/modules/admin/productSchemas.ts`. Product and
 Use `postgresError` from `src/db/errors.ts` to read the SQLSTATE and constraint from a wrapped driver error. Use `isUniqueViolation` for a duplicate key. The caller owns the response or retry policy. Rethrow unrelated errors so the normal error middleware handles them.
 
 Run `npm test -- databaseErrors adminCatalog` against a disposable test database when changing these rules.
+
+### Member promotions and stock forecasts
+
+Admin promotion responses include aggregate counts of verified, non-deleted accounts by loyalty tier. A verified member without a loyalty record counts as Bronze. Set `scope.tier` to one of `bronze`, `silver`, `gold` or `pro` for an exact match. Omit the tier for a public code. Cart and checkout pricing use the authenticated account's current tier. The counts describe audience size before usage limits and cart rules. No messages are sent.
+
+The reorder endpoint defaults to the existing low-stock list. With `mode=forecast` it shows active sizes with positive net sales and a predicted shortage, including sizes above the threshold. Demand is net units sold over the lookback multiplied by the cover period and divided by lookback days, rounded up. Order quantity is demand plus the threshold minus unreserved stock. The estimate assumes steady demand and cannot infer missed sales during stockouts or seasonal changes. CSV exports use the same store and forecast settings.

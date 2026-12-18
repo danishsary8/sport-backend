@@ -47,6 +47,22 @@ describe('reorder list', () => {
     expect(csv.text).toContain(row.sku);
   });
 
+  it('projects branch shortages above the low line and exports the same demand', async () => {
+    const path = `/v1/admin/stock/reorder?branch=${branchA}&threshold=0&days=30&cover=14`;
+    const get = (suffix: string) => request(ctx.app).get(path + suffix).set(bearer(admin)).expect(200);
+    const variant = await variantId(database, BOOT);
+    expect((await get('')).body.items).not.toContainEqual(expect.objectContaining({ variantId: variant }));
+    const forecast = (await get('&mode=forecast')).body;
+    expect(forecast.items).toEqual([expect.objectContaining({ variantId: variant, available: 1, demand: 3, suggested: 2 })]);
+    expect(forecast.suggestedUnits).toBe(2);
+    const csv = (await get('&mode=forecast&format=csv')).text;
+    expect(csv).toContain('Forecast units (14 days)');
+    expect(csv.trim()).toMatch(/,3,2$/);
+    const staff = await staffToken(ctx.app, database, ctx.fake, 'forecast-staff', 'staff', branchB);
+    const other = await request(ctx.app).get(path + '&mode=forecast').set(bearer(staff)).expect(200);
+    expect(other.body.items).toEqual([]);
+  });
+
   it('keeps branch staff to their own store', async () => {
     const staff = await staffToken(ctx.app, database, ctx.fake, 'reo-staff', 'staff', branchB);
     const r = await request(ctx.app).get(`/v1/admin/stock/reorder?branch=${branchA}&threshold=2`).set(bearer(staff)).expect(200);

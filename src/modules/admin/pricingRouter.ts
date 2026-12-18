@@ -3,7 +3,7 @@ import { asc, eq, inArray, sql } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import type { AppContext } from '../../context.js';
-import { PROMOTION_TYPES, promotions, settings, shippingRates } from '../../db/schema/index.js';
+import { OFFER_TIERS, PROMOTION_TYPES, promotions, settings, shippingRates } from '../../db/schema/index.js';
 import { AppError } from '../../lib/errors.js';
 import { requireRole } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
@@ -16,7 +16,7 @@ const promoFields = {
   type: z.enum(PROMOTION_TYPES),
   value: z.number().int().min(0).max(10_000_000),
   minSubtotalCents: z.number().int().min(0).max(10_000_000),
-  scope: z.object({ categories: slugs.optional(), brands: slugs.optional(), methods: slugs.optional() }),
+  scope: z.object({ tier: z.enum(OFFER_TIERS).optional(), categories: slugs.optional(), brands: slugs.optional(), methods: slugs.optional() }),
   startsAt: z.coerce.date().nullable(),
   endsAt: z.coerce.date().nullable(),
   maxUses: z.number().int().min(1).nullable(),
@@ -30,7 +30,7 @@ const valueMessage = { message: 'Percent codes need 1–100; fixed codes need at
 interface PromoShape {
   type: string;
   value: number;
-  scope?: { categories?: string[]; brands?: string[]; methods?: string[] } | null;
+  scope?: { tier?: string; categories?: string[]; brands?: string[]; methods?: string[] } | null;
   startsAt?: Date | null;
   endsAt?: Date | null;
 }
@@ -86,7 +86,19 @@ export function adminPricingRouter(ctx: AppContext): Router {
   router.use(['/admin/promotions', '/admin/shipping-rates', '/admin/settings'], noStore);
 
   router.get('/admin/promotions', ...admin, async (_req, res) => {
-    res.json({ promotions: await db.select().from(promotions).orderBy(asc(promotions.code)) });
+    // Match tierFor: verified accounts without a loyalty row start at Bronze.
+    const [codes, counts] = await Promise.all([
+      db.select().from(promotions).orderBy(asc(promotions.code)),
+      db.execute<{ tier: string; members: number }>(sql`
+        select coalesce(l.tier, 'bronze') as tier, count(*)::int as members
+        from users u left join loyalty_accounts l on l.user_id = u.id
+        where u.deleted_at is null and u.phone_e164 is not null
+        group by 1`),
+    ]);
+    const segments = OFFER_TIERS.map((tier) => ({
+      tier, members: counts.rows.find((row) => row.tier === tier)?.members ?? 0,
+    }));
+    res.json({ promotions: codes, segments });
   });
 
   router.post('/admin/promotions', ...admin, validate({ body: promoCreate }), async (req, res) => {

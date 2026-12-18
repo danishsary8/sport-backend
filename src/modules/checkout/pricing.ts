@@ -65,7 +65,7 @@ export async function pricedCheckout(db: Exec, cart: CartRow | undefined, opts: 
   const items = cart ? await db.select().from(cartItems).where(eq(cartItems.cartId, cart.id)).orderBy(cartItems.createdAt, cartItems.id) : [];
   const infos = await variantInfo(db, [...new Set(items.map((i) => i.variantId))], buffer, opts.countedStockBranchId);
   const promoCode = opts.promoOverride !== undefined ? opts.promoOverride : (cart?.promoCode ?? null);
-  const promoLookup = promoCode ? await findPromotion(db, promoCode, opts.now ?? new Date(), opts.lang) : null;
+  const promoLookup = promoCode ? await findPromotion(db, promoCode, opts.now ?? new Date(), opts.lang, tier) : null;
 
   const inputs: PriceLineInput[] = items.map((item) => {
     const info = infos.get(item.variantId);

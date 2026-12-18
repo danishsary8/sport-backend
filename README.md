@@ -212,4 +212,10 @@ Run `npm test -- databaseErrors adminCatalog` against a disposable test database
 
 Admin promotion responses include aggregate counts of verified, non-deleted accounts by loyalty tier. A verified member without a loyalty record counts as Bronze. Set `scope.tier` to one of `bronze`, `silver`, `gold` or `pro` for an exact match. Omit the tier for a public code. Cart and checkout pricing use the authenticated account's current tier. The counts describe audience size before usage limits and cart rules. No messages are sent.
 
-The reorder endpoint defaults to the existing low-stock list. With `mode=forecast` it shows active sizes with positive net sales and a predicted shortage, including sizes above the threshold. Demand is net units sold over the lookback multiplied by the cover period and divided by lookback days, rounded up. Order quantity is demand plus the threshold minus unreserved stock. The estimate assumes steady demand and cannot infer missed sales during stockouts or seasonal changes. CSV exports use the same store and forecast settings.
+The reorder endpoint defaults to the existing low-stock list. With `mode=forecast` it shows active sizes with positive net sales and a predicted shortage, including sizes above the threshold. Demand is net units sold over the lookback multiplied by the sum of supplier lead time and desired cover after delivery and divided by lookback days, rounded up. Order quantity is demand plus the threshold minus unreserved stock. The estimate assumes steady demand and cannot infer missed sales during stockouts or seasonal changes. CSV exports use the same store and forecast settings.
+
+The optional `lead` query parameter accepts 0–90 days and defaults to same-day delivery. The `shortage` field counts units of projected demand before delivery that available stock cannot cover. For example, six sales in 30 days imply two units in transit over ten days. With one available, the shortage is one. For another 14 days of cover and no reserve, order four units in total.
+
+### Saved bags
+
+A nonempty cart unchanged for at least 24 hours includes `recoverableSince`, the timestamp of its last change. The shop uses this value to dismiss a reminder for that version of the bag. Eligibility does not reserve stock, lock prices, trigger messages or change checkout quotes.

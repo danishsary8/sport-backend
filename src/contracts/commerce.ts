@@ -55,6 +55,7 @@ export const cartView = z.strictObject({
     }),
   ),
   pricing: breakdown,
+  recoverableSince: z.string().datetime().optional(),
   promoCode: z.string().nullable(),
   checkoutReady: z.boolean(),
   deliveryFromCents: cents.nullable(),

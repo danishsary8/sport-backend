@@ -53,7 +53,7 @@ export function adminReportsRouter(ctx: AppContext): Router {
     const f = filters(req.query as unknown as Range);
     const [totals, refunds, series, byBranch, byMethod, byCategory, byBrand, top] = await Promise.all([
       db.execute<{ orders: number; revenue: number; merchandise: number; discount: number; shipping: number; units: number; customers: number;
-        previous: number; retained: number; repeat_buyers: number; repeat_revenue: number;
+        previous_orders: number; previous_revenue: number; previous: number; retained: number; repeat_buyers: number; repeat_revenue: number;
         credit: number; returns: number;
       }>(sql`
         with sales as (
@@ -63,12 +63,14 @@ export function adminReportsRouter(ctx: AppContext): Router {
         ), buyers as (
           select buyer, count(*) as purchases, sum(total_cents) as spent
           from sales where buyer is not null group by buyer
-        ), prior as (
-          select distinct coalesce(o.user_id::text, o.contact_phone_e164) as buyer
+        ), prior_sales as (
+          select o.total_cents, coalesce(o.user_id::text, o.contact_phone_e164) as buyer
           from orders o where ${f.paid} ${f.orderBranch}
             and o.paid_at >= ${f.start} - (${f.end} - ${f.start}) and o.paid_at < ${f.start}
-        )
-        select count(*)::int as orders, coalesce(sum(o.total_cents), 0)::float8 as revenue, coalesce(sum(o.merchandise_cents), 0)::float8 as merchandise,
+        ), prior as (select distinct buyer from prior_sales)
+        select (select count(*)::int from prior_sales) as previous_orders,
+          (select coalesce(sum(total_cents), 0)::float8 from prior_sales) as previous_revenue,
+          count(*)::int as orders, coalesce(sum(o.total_cents), 0)::float8 as revenue, coalesce(sum(o.merchandise_cents), 0)::float8 as merchandise,
           coalesce(sum(o.discount_cents), 0)::float8 as discount, coalesce(sum(o.shipping_cents), 0)::float8 as shipping,
           coalesce(sum((select sum(qty) from order_items i where i.order_id = o.id)), 0)::int as units,
           (select count(*)::int from buyers) as customers,
@@ -125,6 +127,11 @@ export function adminReportsRouter(ctx: AppContext): Router {
       },
       // Attribute returns to the original sale, regardless of approval date.
       adjustments: { creditSpentCents: cents(t.credit), approvedReturnsCents: cents(t.returns) },
+      previousPeriod: {
+        orders: t.previous_orders,
+        revenueCents: cents(t.previous_revenue),
+        averageOrderCents: t.previous_orders ? Math.round(t.previous_revenue / t.previous_orders) : 0,
+      },
       totals: {
         orders: t.orders,
         revenueCents: cents(t.revenue),

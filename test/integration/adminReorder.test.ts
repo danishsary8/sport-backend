@@ -55,6 +55,10 @@ describe('reorder list', () => {
     const forecast = (await get('&mode=forecast')).body;
     expect(forecast.items).toEqual([expect.objectContaining({ variantId: variant, available: 1, demand: 3, suggested: 2 })]);
     expect(forecast.suggestedUnits).toBe(2);
+    const delayed = await get('&mode=forecast&lead=10');
+    expect(delayed.body.items[0]).toMatchObject({ demand: 5, shortage: 1, suggested: 4 });
+    expect((await get('&mode=forecast&lead=10&format=csv')).text).toContain('Short before delivery (10 days)');
+    await request(ctx.app).get(path + '&lead=91').set(bearer(admin)).expect(400);
     const csv = (await get('&mode=forecast&format=csv')).text;
     expect(csv).toContain('Forecast units (14 days)');
     expect(csv.trim()).toMatch(/,3,2$/);

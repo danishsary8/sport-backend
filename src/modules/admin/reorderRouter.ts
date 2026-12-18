@@ -19,6 +19,7 @@ const query = z.object({
   branch: z.string().trim().max(40).optional(),
   threshold: z.coerce.number().int().min(0).max(100).optional(),
   days: z.coerce.number().int().min(7).max(180).default(30),
+  lead: z.coerce.number().int().min(0).max(90).default(0),
   cover: z.coerce.number().int().min(7).max(180).default(30),
   page: z.coerce.number().int().min(1).max(1000000).default(1),
   pageSize: z.coerce.number().int().min(1).max(1000).default(1000),
@@ -37,6 +38,7 @@ type ReorderRow = {
   available: number;
   sold: number;
   perDay: number;
+  shortage: number;
   demand: number;
   daysLeft: number | null;
   suggested: number;
@@ -86,21 +88,22 @@ export function adminReorderRouter(ctx: AppContext): Router {
       ), estimates as (
         select *, round(sold::numeric / ${q.days}, 2)::float8 as "perDay",
           floor(available::numeric * ${q.days} / nullif(sold, 0))::float8 as "daysLeft",
-          ceil(sold::numeric * ${q.cover} / ${q.days})::float8 as demand,
-          ${suggestQty(q.days, q.cover, threshold)} as suggested
+          greatest(0, ceil(sold::numeric * ${q.lead} / ${q.days}) - available)::float8 as shortage,
+          ceil(sold::numeric * ${q.cover + q.lead} / ${q.days})::float8 as demand,
+          ${suggestQty(q.days, q.cover + q.lead, threshold)} as suggested
         from sizes
       ), metrics as (
         select * from estimates ${forecast ? sql`where suggested > 0` : sql``}
       )`;
     // Filter only after calculating demand. A unique tie-breaker keeps pages stable.
     const order = sql`order by "daysLeft" nulls last, sold desc, available, name, size_sort, "variantId"`;
-    const columns = sql`"variantId", "productId", name, slug, brand, size, sku, available, sold, "perDay", "daysLeft", demand, suggested`;
+    const columns = sql`"variantId", "productId", name, slug, brand, size, sku, available, sold, "perDay", "daysLeft", demand, shortage, suggested`;
     if (q.format === 'csv') {
       await exportCsv<ReorderRow>(db, res, {
         query: sql`${metrics} select ${columns} from metrics ${order}`,
         filename: `sport-heaven-reorder-${branch ?? 'all-stores'}.csv`,
-        header: ['Product', 'Brand', 'Size', 'SKU', 'Available', `Sold (last ${q.days} days)`, 'Days left', ...(forecast ? [`Forecast units (${q.cover} days)`] : []), 'Suggested order'],
-        values: (r) => [r.name, r.brand ?? '', r.size, r.sku, String(r.available), String(r.sold), r.daysLeft === null ? '' : String(r.daysLeft), ...(forecast ? [String(r.demand)] : []), String(r.suggested)],
+        header: ['Product', 'Brand', 'Size', 'SKU', 'Available', `Sold (last ${q.days} days)`, 'Days left', ...(forecast ? [`Forecast units (${q.cover + q.lead} days)`] : []), ...(q.lead ? [`Short before delivery (${q.lead} days)`] : []), 'Suggested order'],
+        values: (r) => [r.name, r.brand ?? '', r.size, r.sku, String(r.available), String(r.sold), r.daysLeft === null ? '' : String(r.daysLeft), ...(forecast ? [String(r.demand)] : []), ...(q.lead ? [String(r.shortage)] : []), String(r.suggested)],
       });
       return;
     }
@@ -135,7 +138,7 @@ export function adminReorderRouter(ctx: AppContext): Router {
     const summary = result.rows[0]!;
     res.json({
       ...summary, total: summary.counts[q.priority], page: q.page, pageSize: q.pageSize,
-      mode: q.mode, threshold, days: q.days, cover: q.cover, branch: branch ?? null,
+      mode: q.mode, threshold, days: q.days, cover: q.cover, lead: q.lead, branch: branch ?? null,
     });
   });
 

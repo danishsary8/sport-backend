@@ -7,7 +7,7 @@ import { collectionInfo, home, menu, suggest } from './browse.js';
 import { productDetail } from './detail.js';
 import { buildFacets } from './facets.js';
 import { langSchema, type Lang } from './i18n.js';
-import { catalogQuerySchema, listProducts, resolveFilters, safetyBuffer, type CatalogQuery } from './listing.js';
+import { catalogQuerySchema, listProducts, resolveFilters, type CatalogQuery } from './listing.js';
 import { toCard } from './view.js';
 import { loadRules } from '../pricing/context.js';
 import { FONT_IDS, PATCH_IDS, type FontId, type PatchId } from '../pricing/print.js';
@@ -46,8 +46,8 @@ export function catalogRouter(ctx: AppContext): Router {
   const { db } = ctx.database;
 
   const readListing = shareCatalogRead(async (query: CatalogQuery) => {
-    const [filters, buffer] = await Promise.all([resolveFilters(db, query), safetyBuffer(db)]);
-    const { rows, total } = await listProducts(db, filters, { ...query, buffer });
+    const filters = await resolveFilters(db, query);
+    const { rows, total } = await listProducts(db, filters, query);
     return {
       products: rows.map((r) => toCard(r, query.lang, ctx.config.assetBaseUrl)),
       total,
@@ -77,8 +77,8 @@ export function catalogRouter(ctx: AppContext): Router {
   );
 
   const readFilters = shareCatalogRead(async (query: CatalogQuery) => {
-    const [filters, buffer] = await Promise.all([resolveFilters(db, query), safetyBuffer(db)]);
-    return buildFacets(db, filters, query.lang, buffer);
+    const filters = await resolveFilters(db, query);
+    return buildFacets(db, filters, query.lang);
   });
 
   router.get('/catalog/filters', validate({ query: catalogQuerySchema }), async (req, res) => {
@@ -91,7 +91,7 @@ export function catalogRouter(ctx: AppContext): Router {
   const lang = (q: unknown) => (q as { lang: Lang }).lang;
 
   const readProduct = shareCatalogRead(async ({ slug, language }: { slug: string; language: Lang }) =>
-    productDetail(db, slug, language, ctx.config.assetBaseUrl, await safetyBuffer(db)));
+    productDetail(db, slug, language, ctx.config.assetBaseUrl));
   const readSuggestions = shareCatalogRead(async ({ q, language }: { q: string; language: Lang }) =>
     suggest(db, q, language, ctx.config.assetBaseUrl));
 
@@ -126,7 +126,7 @@ export function catalogRouter(ctx: AppContext): Router {
   });
 
   const readMenu = shareCatalogRead(async (language) => menu(db, language));
-  const readHome = shareCatalogRead(async (language) => home(db, language, ctx.config.assetBaseUrl, await safetyBuffer(db)));
+  const readHome = shareCatalogRead(async (language) => home(db, language, ctx.config.assetBaseUrl));
 
   router.get('/catalog/menu', validate({ query: langQuery }), async (req, res) => {
     const result = await readMenu(lang(req.query));

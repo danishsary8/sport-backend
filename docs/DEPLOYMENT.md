@@ -160,6 +160,12 @@ No access-log line is emitted for the three health probes.
 
 After a main branch CI run and hourly at minute 23 UTC, GitHub Actions checks
 API liveness, database readiness, signup configuration and the storefront tracking HTML.
+It also times a one-product catalog read directly on Render and through the Vercel rewrite.
+Both must return a product. If only Vercel fails, inspect its rewrite and gateway logs.
+If both fail, compare `/health` with `/ready` at the same time. A healthy process with
+failed readiness points to the database connection or pool. Check Render startup,
+migration and instance events if even liveness fails. Confirm the running instance
+plan in Render. The blueprint alone cannot establish whether a deployment sleeps.
 Run Production health manually on main to repeat. Three consecutive invalid responses,
 timeouts or responses of five seconds or more fail the job. An isolated cold start
 produces a warning. The job samples availability and cannot prove which revision is live.

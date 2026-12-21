@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Database } from '../../src/db/client.js';
 import { memberApp } from '../helpers/app.js';
 import { CATALOG, setProductStock, withCatalog } from '../helpers/catalog.js';
@@ -28,6 +28,22 @@ describe('GET /v1/catalog/products', () => {
     expect(cards(res)).toHaveLength(24);
     expect(res.headers['cache-control']).toBe('public, no-cache');
     expect(cards(res)[0]!.imageUrl).toMatch(/^\/assets\/catalog\/.+\.jpg$/);
+  });
+
+  it('reads the first page and its total in one database statement', async () => {
+    const execute = vi.spyOn(database.db, 'execute');
+    try {
+      const res = await list();
+      expect(res.body.total).toBe(80);
+      expect(execute).toHaveBeenCalledTimes(1);
+    } finally {
+      execute.mockRestore();
+    }
+  });
+
+  it('preserves totals beyond the last page and for empty filters', async () => {
+    expect((await list('?page=5')).body).toMatchObject({ products: [], total: 80 });
+    expect((await list('?brand=missing-brand')).body).toMatchObject({ products: [], total: 0 });
   });
 
   it('filters by category', async () => {

@@ -85,7 +85,7 @@ export async function collectionInfo(db: Db, slug: string, lang: Lang) {
 }
 
 /** Active home sections in their time window; product rails get their products resolved. */
-export async function home(db: Db, lang: Lang, assetBase: string, buffer: number) {
+export async function home(db: Db, lang: Lang, assetBase: string) {
   const sections = await db.execute<{ id: string; type: string; payload: Record<string, unknown> }>(sql`
     select id, type, payload from home_sections
     where active and (starts_at is null or starts_at <= now()) and (ends_at is null or ends_at > now())
@@ -102,7 +102,7 @@ export async function home(db: Db, lang: Lang, assetBase: string, buffer: number
         if (parsed.success) {
           try {
             const filters = await resolveFilters(db, parsed.data);
-            const { rows } = await productPage(db, filters, { ...parsed.data, buffer });
+            const { rows } = await productPage(db, filters, parsed.data);
             payload.products = rows.map((r) => toCard(r, lang, assetBase));
           } catch (error) {
             // A rail pointing at a retired collection must not take the whole home page down.

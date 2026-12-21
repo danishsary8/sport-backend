@@ -141,7 +141,7 @@ function countBy(rows: FacetRow[], f: CatalogFilters, exclude: FilterKey, values
  * so customers can always see (and switch to) the alternatives — even when nothing matches.
  * Two queries: the active catalogue (one row per product) and the category list; counting is in memory.
  */
-export async function buildFacets(db: Db, f: CatalogFilters, lang: Lang, buffer: number): Promise<{ total: number; facets: Facet[] }> {
+export async function buildFacets(db: Db, f: CatalogFilters, lang: Lang, buffer?: number): Promise<{ total: number; facets: Facet[] }> {
   const cte = aggregatesCte(buffer);
   const qOk = f.q ? filterConditions({ q: f.q } as CatalogFilters) : sql`true`;
   const [productRows, categoryRows] = await Promise.all([

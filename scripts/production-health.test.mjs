@@ -37,3 +37,10 @@ test('gives the signup configuration hint only for signup 503 responses', () => 
   assert.equal(failureReason(api + '/health/signup', 'HTTP 502'), 'HTTP 502');
   assert.doesNotMatch(failureReason(api, 'private message'), /private/);
 });
+
+test('catalog checks require a real product even on HTTP 200', async () => {
+  const read = (body) => probe('/v1/catalog/products?pageSize=1', 'catalog', async () => Response.json(body));
+  await assert.rejects(read({ status: 'ready' }));
+  await assert.rejects(read({ products: [], total: 0 }));
+  assert.ok(await read({ products: [{ slug: 'boots' }], total: 1 }) >= 0);
+});

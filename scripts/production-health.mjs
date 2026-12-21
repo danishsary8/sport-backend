@@ -9,6 +9,9 @@ const targets = [
   [api + '/ready', 'ready'],
   [api + '/health/signup', 'configured'],
   [shop + '/track', null],
+  // Compare the origin with the same read through the storefront rewrite.
+  [api + '/v1/catalog/products?pageSize=1', 'catalog'],
+  [shop + '/v1/catalog/products?pageSize=1', 'catalog'],
 ];
 
 export async function probe(url, status, request = fetch) {
@@ -18,6 +21,11 @@ export async function probe(url, status, request = fetch) {
   if (status === null) {
     const html = await response.text();
     if (!html.includes('id="root"') || !html.includes('type="module"')) throw new Error('Missing storefront shell');
+  } else if (status === 'catalog') {
+    const { products, total } = await response.json();
+    if (!Array.isArray(products) || !products[0]?.slug || !Number.isInteger(total) || total < 1) {
+      throw new Error('Missing storefront products');
+    }
   } else if ((await response.json()).status !== status) {
     throw new Error('Unexpected probe response');
   }
@@ -55,18 +63,20 @@ export function failureReason(url, message) {
 }
 
 async function main() {
-  await Promise.all(targets.map(async ([url, status]) => {
+  await Promise.all(targets.map(async ([url, status], index) => {
+    // Avoid a burst against the same origin, including the Vercel rewrite.
+    await delay(index * 1500);
     let reason;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         const ms = await probe(url, status);
-        console.log(url, attempt, ms + 'ms');
+        console.log(`::notice::${url} attempt ${attempt} returned valid data in ${ms}ms`);
         if (ms < 5000) return;
         reason = 'Slow response (' + ms + 'ms)';
         console.warn('::warning::Slow response from ' + url);
       } catch (error) {
         reason = failureReason(url, error.message);
-        console.warn(url, attempt, reason);
+        console.warn(`::warning::${url} attempt ${attempt} failed. ${reason}`);
       }
       if (attempt < 3) await delay(10000);
     }

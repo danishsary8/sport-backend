@@ -99,19 +99,20 @@ export function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (m) => `\\${m}`);
 }
 
-/** Current global online safety buffer (units held back per variant per branch). */
+// Uncorrelated scalar subquery. PostgreSQL can read the setting once per statement
+// without a separate network round trip before the catalog query.
+export const onlineBuffer = sql`coalesce((select (value->>'units')::int from settings where key = 'online_safety_buffer'), 1)`;
+
 export async function safetyBuffer(db: Db | import('../../db/exec.js').Tx): Promise<number> {
-  const r = await db.execute<{ units: number | null }>(
-    sql`select (value->>'units')::int as units from settings where key = 'online_safety_buffer'`,
-  );
-  return r.rows[0]?.units ?? 1;
+  const r = await db.execute<{ units: number }>(sql`select ${onlineBuffer} as units`);
+  return r.rows[0]!.units;
 }
 
 /**
  * Per active product: cheapest active variant price (+ its compare-at), online units, sizes.
  * Exposed as relation `pa` (product aggregates), joined to products p, brands b, categories c.
  */
-export function aggregatesCte(buffer: number): SQL {
+export function aggregatesCte(buffer: number | SQL = onlineBuffer): SQL {
   return sql`
     vo as (
       select v.id as variant_id, v.product_id, v.size_label, v.size_sort, v.price_cents, v.compare_at_cents,
@@ -260,26 +261,29 @@ export const cardColumns = sql`
   (select array_agg(pi.path order by pi.sort, pi.id) from product_images pi where pi.product_id = base.id) as images,
   (select json_build_object('average', round(avg(r.rating)::numeric, 1), 'count', count(*)) from product_reviews r where r.product_id = base.id and r.status = 'published' having count(*) > 0) as rating`;
 
-type PageOptions = { sort: CatalogQuery['sort']; page: number; pageSize: number; buffer: number };
+type PageOptions = { sort: CatalogQuery['sort']; page: number; pageSize: number };
 
-/** Home rails render a fixed number of cards and have no pagination. */
+function pageQuery(filters: CatalogFilters, opts: PageOptions, includeTotal: boolean) {
+  return sql`
+    with ${aggregatesCte()}
+    select ${cardColumns}${includeTotal ? sql`, (count(*) over ())::int as total` : sql``}
+    from base where ${filterConditions(filters)}
+    order by ${orderBy(opts.sort, filters.q)}
+    limit ${opts.pageSize} offset ${(opts.page - 1) * opts.pageSize}`;
+}
+
+/** Home rails have no pagination and need no total. */
 export function productPage(db: Db, filters: CatalogFilters, opts: PageOptions) {
-  const where = filterConditions(filters);
-  const cte = aggregatesCte(opts.buffer);
-  return db.execute<ListedRow>(sql`
-      with ${cte}
-      select ${cardColumns} from base
-      where ${where}
-      order by ${orderBy(opts.sort, filters.q)}
-      limit ${opts.pageSize} offset ${(opts.page - 1) * opts.pageSize}`);
+  return db.execute<ListedRow>(pageQuery(filters, opts, false));
 }
 
 export async function listProducts(db: Db, filters: CatalogFilters, opts: PageOptions) {
-  const where = filterConditions(filters);
-  const cte = aggregatesCte(opts.buffer);
-  const [rows, count] = await Promise.all([
-    productPage(db, filters, opts),
-    db.execute<{ n: number }>(sql`with ${cte} select count(*)::int as n from base where ${where}`),
-  ]);
-  return { rows: rows.rows, total: count.rows[0]?.n ?? 0 };
+  const { rows } = await db.execute<ListedRow & { total: number }>(pageQuery(filters, opts, true));
+  if (rows.length || opts.page === 1) return { rows, total: rows[0]?.total ?? 0 };
+
+  // An offset past the last page leaves no row carrying the window count.
+  const count = await db.execute<{ n: number }>(
+    sql`with ${aggregatesCte()} select count(*)::int as n from base where ${filterConditions(filters)}`,
+  );
+  return { rows, total: count.rows[0]!.n };
 }

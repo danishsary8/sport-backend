@@ -3,7 +3,7 @@ import type { Db } from '../../db/client.js';
 import { AppError } from '../../lib/errors.js';
 import { availabilityOf, type Availability } from './availability.js';
 import { pick, type Lang } from './i18n.js';
-import { aggregatesCte, cardColumns, type ListedRow } from './listing.js';
+import { aggregatesCte, cardColumns, onlineBuffer, type ListedRow } from './listing.js';
 import { assetUrl, toCard, type ProductCard } from './view.js';
 
 const sizeLabels = new Map([
@@ -59,6 +59,7 @@ interface SizeGuideSetting {
 }
 
 interface DetailRow extends ListedRow {
+  guide: SizeGuideSetting | null;
   short_name_i18n: { en: string; km?: string } | null;
   description_i18n: { en: string; km?: string } | null;
   highlights: string[];
@@ -71,9 +72,7 @@ interface DetailRow extends ListedRow {
 
 const perBranch = (units: number): Availability => availabilityOf(units).availability;
 
-async function sizeGuideFor(db: Db, category: string, lang: Lang): Promise<SizeGuideView | null> {
-  const r = await db.execute<{ guide: SizeGuideSetting | null }>(sql`select value->${category} as guide from settings where key = 'size_guides'`);
-  const g = r.rows[0]?.guide;
+function sizeGuideFor(g: SizeGuideSetting | null, lang: Lang): SizeGuideView | null {
   if (!g || !Array.isArray(g.columns) || !Array.isArray(g.rows)) return null;
   const label = (cell: unknown) => {
     const text = String(cell);
@@ -82,11 +81,13 @@ async function sizeGuideFor(db: Db, category: string, lang: Lang): Promise<SizeG
   return { title: pick(g.title, lang) ?? '', columns: g.columns.map(label), rows: g.rows.map((row) => row.map(label)), note: g.note ? pick(g.note, lang) : null };
 }
 
-export async function productDetail(db: Db, slug: string, lang: Lang, assetBase: string, buffer: number): Promise<ProductDetail> {
-  const cte = aggregatesCte(buffer);
+export async function productDetail(db: Db, slug: string, lang: Lang, assetBase: string): Promise<ProductDetail> {
+  const cte = aggregatesCte();
   const found = await db.execute<DetailRow>(sql`
     with ${cte}
-    select ${cardColumns}, base.short_name_i18n, base.description_i18n, base.highlights, base.specs,
+    select ${cardColumns},
+      (select value->base.category_slug from settings where key = 'size_guides') as guide,
+      base.short_name_i18n, base.description_i18n, base.highlights, base.specs,
       base.attributes, base.is_customizable, base.hero_tagline, base.attributes->>'league' as league
     from base where base.slug = ${slug}`);
   const row = found.rows[0];
@@ -95,7 +96,7 @@ export async function productDetail(db: Db, slug: string, lang: Lang, assetBase:
   const [variantRows, imageRows, branchRows, related] = await Promise.all([
     db.execute<{ id: string; size_label: string; color: string; sku: string; price_cents: number; compare_at_cents: number | null; branch_id: string | null; units: number | null }>(sql`
       select v.id, v.size_label, pc.name as color, v.sku, v.price_cents, v.compare_at_cents, v.size_sort, s.branch_id,
-        greatest(0, s.on_hand - s.reserved - coalesce(s.online_buffer, ${buffer}))::int as units
+        greatest(0, s.on_hand - s.reserved - coalesce(s.online_buffer, ${onlineBuffer}))::int as units
       from variants v
       join product_colors pc on pc.id = v.color_id
       left join stock s on s.variant_id = v.id
@@ -152,6 +153,6 @@ export async function productDetail(db: Db, slug: string, lang: Lang, assetBase:
     images: imageRows.rows.map((i) => ({ url: assetUrl(assetBase, i.path)!, alt: i.alt, colorName: i.color })),
     variants: [...variants.values()].map(({ total, ...v }) => ({ ...v, ...availabilityOf(total) })),
     related: related.rows.map((r) => toCard(r, lang, assetBase)),
-    sizeGuide: await sizeGuideFor(db, row.category_slug, lang),
+    sizeGuide: sizeGuideFor(row.guide, lang),
   };
 }

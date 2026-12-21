@@ -31,8 +31,10 @@ export function testDb(): Promise<Database> {
 
 /** Empties every non-reference table. */
 export async function resetDb(database: Database): Promise<void> {
+  // Admin audit writes may finish after the response. Lock audit_log before
+  // users, matching the insert and its actor_id foreign-key check.
   const result = await database.pool.query<{ tablename: string }>(
-    "select tablename from pg_tables where schemaname = 'public'",
+    "select tablename from pg_tables where schemaname = 'public' order by (tablename = 'audit_log') desc, tablename",
   );
   const tables = result.rows.map((r) => r.tablename).filter((t) => !REFERENCE_TABLES.has(t));
   if (tables.length > 0) {

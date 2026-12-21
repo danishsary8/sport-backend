@@ -44,3 +44,12 @@ test('catalog checks require a real product even on HTTP 200', async () => {
   await assert.rejects(read({ products: [], total: 0 }));
   assert.ok(await read({ products: [{ slug: 'boots' }], total: 1 }) >= 0);
 });
+
+test('reports the catalog duration separately from total request time', async () => {
+  const durations = [];
+  const response = Response.json({ products: [{ slug: 'boots' }], total: 1 }, {
+    headers: { 'Server-Timing': 'catalog;dur=18.2' },
+  });
+  await probe('/products', 'catalog', async () => response, (ms) => durations.push(ms));
+  assert.deepEqual(durations, [18.2]);
+});

@@ -14,7 +14,7 @@ const targets = [
   [shop + '/v1/catalog/products?pageSize=1', 'catalog'],
 ];
 
-export async function probe(url, status, request = fetch) {
+export async function probe(url, status, request = fetch, reportTiming = () => {}) {
   const start = performance.now();
   const response = await request(url, { redirect: 'error', signal: AbortSignal.timeout(45000) });
   if (response.status !== 200) throw new Error('HTTP ' + response.status);
@@ -22,6 +22,8 @@ export async function probe(url, status, request = fetch) {
     const html = await response.text();
     if (!html.includes('id="root"') || !html.includes('type="module"')) throw new Error('Missing storefront shell');
   } else if (status === 'catalog') {
+    const duration = response.headers.get('server-timing')?.match(/\bcatalog;dur=(\d+(?:\.\d+)?)/);
+    if (duration) reportTiming(Number(duration[1]));
     const { products, total } = await response.json();
     if (!Array.isArray(products) || !products[0]?.slug || !Number.isInteger(total) || total < 1) {
       throw new Error('Missing storefront products');
@@ -69,7 +71,9 @@ async function main() {
     let reason;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        const ms = await probe(url, status);
+        const ms = await probe(url, status, fetch, (duration) => {
+          console.log(`::notice::${url} catalog handler took ${duration}ms`);
+        });
         console.log(`::notice::${url} attempt ${attempt} returned valid data in ${ms}ms`);
         if (ms < 5000) return;
         reason = 'Slow response (' + ms + 'ms)';

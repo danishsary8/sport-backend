@@ -27,6 +27,7 @@ describe('GET /v1/catalog/products', () => {
     expect(res.body).toMatchObject({ total: 80, page: 1, pageSize: 24 });
     expect(cards(res)).toHaveLength(24);
     expect(res.headers['cache-control']).toBe('public, no-cache');
+    expect(res.headers['server-timing']).toMatch(/^catalog;dur=\d+\.\d$/);
     expect(cards(res)[0]!.imageUrl).toMatch(/^\/assets\/catalog\/.+\.jpg$/);
   });
 

@@ -57,7 +57,10 @@ export function catalogRouter(ctx: AppContext): Router {
   });
 
   async function listing(req: Request, res: Response): Promise<void> {
+    const start = performance.now();
     const result = await readListing(req.query as unknown as CatalogQuery);
+    // Distinguish catalog work from wake-up, proxy and network time.
+    res.setHeader('Server-Timing', `catalog;dur=${(performance.now() - start).toFixed(1)}`);
     res.setHeader('Cache-Control', PUBLIC_CACHE);
     res.json(result);
   }

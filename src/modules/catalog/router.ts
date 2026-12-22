@@ -41,6 +41,14 @@ export function shareCatalogRead<T, K = Lang>(read: (key: K) => Promise<T>) {
   };
 }
 
+// Only successful anonymous browse pages may be shared at the storefront edge.
+// Keep browser revalidation and live detail, cart and checkout reads.
+function browseHeaders(res: Response, start: number) {
+  res.setHeader('Server-Timing', `catalog;dur=${(performance.now() - start).toFixed(1)}`);
+  res.setHeader('Cache-Control', PUBLIC_CACHE);
+  res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=15');
+}
+
 export function catalogRouter(ctx: AppContext): Router {
   const router = Router();
   const { db } = ctx.database;
@@ -60,8 +68,8 @@ export function catalogRouter(ctx: AppContext): Router {
     const start = performance.now();
     const result = await readListing(req.query as unknown as CatalogQuery);
     // Distinguish catalog work from wake-up, proxy and network time.
-    res.setHeader('Server-Timing', `catalog;dur=${(performance.now() - start).toFixed(1)}`);
-    res.setHeader('Cache-Control', PUBLIC_CACHE);
+    if (req.path === '/catalog/products' && !(req.query as unknown as CatalogQuery).q) browseHeaders(res, start);
+    else res.setHeader('Cache-Control', PUBLIC_CACHE);
     res.json(result);
   }
 
@@ -144,8 +152,9 @@ export function catalogRouter(ctx: AppContext): Router {
   });
 
   router.get('/catalog/home', validate({ query: langQuery }), async (req, res) => {
+    const start = performance.now();
     const sections = await readHome(lang(req.query));
-    res.setHeader('Cache-Control', PUBLIC_CACHE);
+    browseHeaders(res, start);
     res.json({ sections });
   });
 

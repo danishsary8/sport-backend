@@ -1,3 +1,4 @@
+import { saleRequest, saleResponse } from '../src/contracts/counter.js';
 /**
  * Builds docs/api/openapi.json (OpenAPI 3.1) from the Zod contracts in src/contracts.
  *   npm run contracts:openapi
@@ -8,7 +9,7 @@ import { z, type ZodType } from 'zod';
 import { profilePatchSchema } from '../src/modules/account/service.js';
 import { account, catalog, commerce, common, addressCreateSchema, addressPatchSchema, catalogQuerySchema, placeOrderSchema, quoteSchema, rmaCreateSchema, customPrintSchema } from '../src/contracts/index.js';
 
-type Auth = 'public' | 'member' | 'guest-or-member' | 'order-owner';
+type Auth = 'staff' | 'public' | 'member' | 'guest-or-member' | 'order-owner';
 interface Route {
   method: 'get' | 'post' | 'put' | 'patch' | 'delete';
   path: string;
@@ -25,6 +26,7 @@ const idemHeader = { name: 'Idempotency-Key', required: true, description: 'A UU
 const orderToken = { name: 'X-Order-Token', required: false, description: "A guest's orderAccessToken (members send their bearer token instead)." };
 
 const ROUTES: Route[] = [
+  { method: 'post', path: '/v1/admin/stock/sale', summary: 'Record a counter sale. A reused key with different details or staff returns 409.', auth: 'staff', body: saleRequest, response: saleResponse },
   { method: 'get', path: '/v1/catalog/products', summary: 'Product listing (repeat a param for OR)', auth: 'public', query: catalogQuerySchema, response: catalog.productList },
   { method: 'get', path: '/v1/catalog/filters', summary: 'Facets with counts for the current filters', auth: 'public', query: catalogQuerySchema, response: catalog.filters },
   { method: 'get', path: '/v1/catalog/products/{slug}', summary: 'Product detail with sizes, availability per branch and related products', auth: 'public', response: catalog.productDetailResponse },
@@ -98,7 +100,7 @@ function build() {
     (paths[r.path] ??= {})[r.method] = {
       summary: r.summary,
       tags: [r.path.split('/')[2]],
-      security: r.auth === 'member' ? [{ firebase: [] }] : r.auth === 'public' ? [] : [{}, { firebase: [] }],
+      security: r.auth === 'member' || r.auth === 'staff' ? [{ firebase: [] }] : r.auth === 'public' ? [] : [{}, { firebase: [] }],
       'x-auth': r.auth,
       parameters: [...params, ...query, ...headers],
       ...(r.body ? { requestBody: { required: true, content: { 'application/json': { schema: schema(r.body, 'input') } } } } : {}),

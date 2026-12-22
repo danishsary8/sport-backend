@@ -262,3 +262,17 @@ describe('admin product management', () => {
     expect(res.body.products.every((p: { status: string }) => p.status === 'draft')).toBe(true);
   });
 });
+
+it('serializes concurrent sale retries, detects conflicts and accepts a new sale', async () => {
+  const body = { idempotencyKey: crypto.randomUUID(), lines: [{ variantId, qty: 1 }] };
+  const sell = (extra = {}) => api('post', '/stock/sale', t.staffSensok, { ...body, ...extra });
+  const [a, b] = await Promise.all([sell(), sell()]);
+  expect(a.status).toBe(200);
+  expect(b.body).toEqual(a.body);
+  expect((await sell({ note: 'changed' })).status).toBe(409);
+  const next = await sell({ idempotencyKey: crypto.randomUUID() });
+  expect(next.status).toBe(200);
+  expect(next.body.saleId).not.toBe(a.body.saleId);
+  expect((await sell()).body).toEqual(a.body);
+  expect((await q('select * from stock_movements where ref_id = $1', [a.body.saleId])).rowCount).toBe(1);
+});

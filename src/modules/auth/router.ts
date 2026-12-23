@@ -36,6 +36,9 @@ export function authRouter(ctx: AppContext): Router {
     if (ctx.humanPasses === null) return void res.json({ ok: true, skipped: true });
     if (!secret || ctx.humanPasses === 'unavailable') throw humanCheckUnavailable();
     const result = await verifyTurnstile({ secret, token: (req.body as z.infer<typeof humanBody>).token, ip: req.ip, fetchImpl: ctx.turnstileFetch });
+    if (result.codes.some((code) => code === 'invalid-input-secret' || code === 'missing-input-secret')) {
+      throw humanCheckUnavailable();
+    }
     if (!result.ok) throw new AppError('human_check_failed', 403, "The security check didn't pass. Try it again.", { codes: result.codes });
     res.json({ ok: true, pass: ctx.humanPasses.issue() });
   });

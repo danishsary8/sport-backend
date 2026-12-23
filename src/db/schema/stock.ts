@@ -1,6 +1,6 @@
-import type { SaleResult } from '../../contracts/counter.js';
+import type { Closure, SaleResult } from '../../contracts/counter.js';
 import { sql } from 'drizzle-orm';
-import { bigserial, jsonb, boolean, check, index, integer, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bigserial, date, jsonb, boolean, check, index, integer, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { branches } from './branches.js';
 import { variants } from './catalog.js';
 import { users } from './users.js';
@@ -61,4 +61,10 @@ export const counterSales = pgTable('counter_sales', {
   actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
   result: jsonb('result').$type<SaleResult>().notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-}, (t) => [primaryKey({ columns: [t.branchId, t.key] })]);
+}, (t) => [primaryKey({ columns: [t.branchId, t.key] }), index("counter_sales_day").on(t.branchId, t.createdAt)]);
+
+export const branchCloses = pgTable('branch_closes', {
+  branchId: text('branch_id').notNull().references(() => branches.id),
+  day: date('day').notNull(),
+  closure: jsonb('closure').$type<Closure>().notNull(),
+}, (t) => [primaryKey({ columns: [t.branchId, t.day] })]);

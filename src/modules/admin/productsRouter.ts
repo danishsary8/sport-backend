@@ -41,6 +41,7 @@ import { skuBase } from '../catalog/sku.js';
 import type { Tx } from '../stock/service.js';
 
 const listSchema = z.object({
+  slug: z.string().trim().min(1).max(120).optional(),
   q: z.string().trim().max(100).optional(),
   status: z.enum(PRODUCT_STATUSES).optional(),
   category: z.string().trim().max(80).optional(),
@@ -59,6 +60,7 @@ const listSchema = z.object({
 
 /** The product list's filters as SQL over `products` and `categories`; shared by the list and the CSV export. */
 type ProductFilterInput = {
+  slug?: string;
   q?: string;
   status?: (typeof PRODUCT_STATUSES)[number];
   category?: string;
@@ -66,7 +68,7 @@ type ProductFilterInput = {
   ids?: string[];
 } & Partial<Record<(typeof SUBTYPE_KEYS)[number], string>>;
 
-function productFilter({ q, status, category, brand, ids, ...subtypes }: ProductFilterInput): SQL | undefined {
+function productFilter({ q, slug, status, category, brand, ids, ...subtypes }: ProductFilterInput): SQL | undefined {
   const conditions: SQL[] = [];
   // By the product's own brand id, so it works however the query joins brands (list, exports).
   if (brand) conditions.push(sql`${products.brandId} in (select b2.id from brands b2 where b2.slug = ${brand})`);
@@ -76,6 +78,7 @@ function productFilter({ q, status, category, brand, ids, ...subtypes }: Product
   // Worked out per product exactly as the shop's listing does (derived.ts uses the alias p).
   if (subtypes.season) conditions.push(sql`exists (select 1 from products p where p.id = ${products.id} and ${seasonSql} = ${subtypes.season})`);
   if (subtypes.continent) conditions.push(sql`exists (select 1 from products p where p.id = ${products.id} and ${continentSql} = ${subtypes.continent})`);
+  if (slug) conditions.push(eq(products.slug, slug));
   if (ids) conditions.push(inArray(products.id, ids));
   if (status) conditions.push(eq(products.status, status));
   if (category) conditions.push(eq(categories.slug, category));

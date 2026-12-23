@@ -52,7 +52,7 @@ export async function exportCatalogCsv(db: Db, where: SQL = sql`true`): Promise<
       array_agg(v.size_label order by v.size_sort, v.size_label) as sizes,
       min(v.price_cents)::int as price, min(v.compare_at_cents)::int as compare_at,
       products.description_i18n->>'en' as description,
-      (select array_agg(i.path order by (i.color_id = pc.id) desc nulls last, i.sort, i.id) from product_images i
+      (select array_agg(i.path order by i.sort, i.id) from product_images i
         where i.product_id = products.id and (i.color_id is null or i.color_id = pc.id)) as photos,
       products.slug, products.status
     from product_colors pc join products on products.id = pc.product_id join brands b on b.id = products.brand_id

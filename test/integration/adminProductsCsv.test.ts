@@ -157,3 +157,10 @@ describe('CSV import', () => {
     expect(res.body.error.code).toBe('invalid_csv');
   });
 });
+
+it('looks up the exact import slug independently of search ranking', async () => {
+  const slug = (await q('select slug from products order by updated_at, slug desc limit 1')).rows[0].slug;
+  const result = await request(ctx.app).get('/v1/admin/products').query({ slug, pageSize: 1 }).set(bearer(admin)).expect(200);
+  expect(result.body.total).toBe(1);
+  expect(result.body.products[0].slug).toBe(slug);
+});

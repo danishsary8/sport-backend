@@ -78,6 +78,7 @@ describe('admin sales reports', () => {
     try {
       const mine = await get(`/reports/sales?from=${today()}&to=${today()}&branch=${supplied[0]}`).expect(200);
       expect(mine.body.refundActivity).toMatchObject({ approvedCents: 1500, unmatchedReturns: 1, recordedCents: 0, pendingCents: 0 });
+      expect(mine.body.refundActivity.exceptions).toMatchObject([{ orderNumber, kind: 'unmatched_return', returnNumber: 'RMA-TEST-REP1' }]);
       expect(mine.body.totals.refundedCents).toBe(1500);
       expect(mine.body.adjustments).toEqual({ creditSpentCents: 0, approvedReturnsCents: 1500 });
       const elsewhere = await get(`/reports/sales?from=${today()}&to=${today()}&branch=${other}`).expect(200);
@@ -136,7 +137,9 @@ it('includes full cancellations and keeps a cleared flag out of recorded money',
     const base = `/v1/admin/orders/${body.order.number}`;
     await request(ctx.app).post(base + '/cancel').set(bearer(admin)).send({ reason: 'Changed mind' }).expect(200);
     const amount = body.order.pricing.totalCents;
-    expect((await report()).pendingCents).toBe(before.pendingCents + amount);
+    const cancelled = await report();
+    expect(cancelled.pendingCents).toBe(before.pendingCents + amount);
+    expect(cancelled.exceptions).toEqual(before.exceptions);
     await request(ctx.app).post(base + '/' + action).set(bearer(admin)).send({ note: 'Checked' }).expect(200);
     const paidBack = action === 'refunded' ? amount : 0;
     expect(await profile()).toMatchObject({
@@ -239,3 +242,24 @@ it('rejects an oversized CSV before writing and streams exact-limit results acro
   expect(csv.text.trim().split('\r\n')).toHaveLength(50001);
   expect(csv.text.endsWith('50000\r\n')).toBe(true);
 }, 15000);
+
+it('drills into open finance exceptions by period and store without inflating known refunds', async () => {
+  const { body } = await placeGuestOrder(ctx.app, await phnomPenhAddress(database), { variantId: await variantId(database, JERSEY), qty: 1 });
+  await payOrder(ctx.app, body.payment!.tranId);
+  const number = body.order.number;
+  const id = (await q('update orders set needs_refund=true where number=$1 returning id', [number])).rows[0].id;
+  const report = async (branch = '') => (await get('/reports/sales?from=2019-05-02&to=2019-05-02' + branch).expect(200)).body.refundActivity;
+  await q(`insert into order_events(order_id, kind, actor, note, created_at) values
+    ($1,'flag','system','Needs refund: paid twice (attempt 1)','2019-05-01 17:00+00'),
+    ($1,'flag','system','Needs refund: approved, but the payment service did not report the amount: private detail','2019-05-02 08:00+00'),
+    ($1,'flag','system','Needs refund: outside period','2019-05-02 17:00+00')`, [id]);
+  const activity = await report();
+  expect(activity).toMatchObject({ pendingCents: 0, recordedCents: 0, approvedCents: 0, exceptions: [
+    { orderNumber: number, kind: 'unknown_refund', attempt: null, paymentCents: null },
+    { orderNumber: number, kind: 'duplicate_payment', attempt: 1, paymentCents: body.order.pricing.totalCents },
+  ] });
+  expect(JSON.stringify(activity)).not.toContain('private detail');
+  expect((await report('&branch=missing')).exceptions).toEqual([]);
+  await q(`insert into order_events(order_id, kind, actor, note) values ($1,'flag','admin','Refund flag cleared: checked')`, [id]);
+  expect((await report()).exceptions).toEqual([]);
+});

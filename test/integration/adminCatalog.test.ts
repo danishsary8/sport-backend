@@ -276,3 +276,54 @@ it('serializes concurrent sale retries, detects conflicts and accepts a new sale
   expect((await sell()).body).toEqual(a.body);
   expect((await q('select * from stock_movements where ref_id = $1', [a.body.saleId])).rowCount).toBe(1);
 });
+
+it('snapshots counter prices, scopes access and seals a reconciled branch day', async () => {
+  const branchId = 'sonthormuk';
+  const path = '/stock/day';
+  const day = () => api('get', path + '?branchId=' + branchId, t.staffAll);
+  const close = (body: object) => api('post', path, t.staffAll, { branchId, ...body });
+  const key = crypto.randomUUID();
+  const sell = (tender: string, idempotencyKey = crypto.randomUUID(), expected = 4990) =>
+    api('post', '/stock/sale', t.staffAll, { branchId, tender, idempotencyKey, lines: [{ variantId, qty: 1, expectedPriceCents: expected }] });
+  await q('update stock set on_hand = 8 where variant_id = $1 and branch_id = $2', [variantId, branchId]);
+  await q('update variants set price_cents = 4990, compare_at_cents = null where id = $1', [variantId]);
+  expect((await day()).status).toBe(200);
+  expect((await api('get', path + '?branchId=' + branchId, t.staffSensok)).status).toBe(403);
+  expect((await api('post', path, t.customer, {})).status).toBe(403);
+  const sale = await sell('cash', key);
+  expect(sale.body.receipt).toMatchObject({ tender: 'cash', totalCents: 4990, items: [{ sku, qty: 1, unitCents: 4990 }] });
+  expect((await sell('qr', key)).status).toBe(409);
+  await q('update variants set price_cents = 5990 where id = $1', [variantId]);
+  expect((await sell('qr')).status).toBe(409);
+  expect((await sell('qr', crypto.randomUUID(), 5990)).status).toBe(200);
+  const summary = (await day()).body;
+  expect(summary).toMatchObject({ cashCents: 4990, qrCents: 5990, closed: null, sales: [{ receipt: sale.body.receipt }, { receipt: { totalCents: 5990 } }] });
+  const counts = { date: summary.date, saleCount: 2, countedCash: 4900, countedQr: 5990 };
+  expect((await close({ ...counts, saleCount: 1 })).status).toBe(409);
+  expect((await close(counts)).status).toBe(400);
+  const results = await Promise.all([close({ ...counts, note: 'cash short' }), close({ ...counts, note: 'cash short' })]);
+  expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+  expect((await day()).body.closed).toMatchObject({ cashDifference: -90, qrDifference: 0, note: 'cash short' });
+  expect((await sell('cash', key)).body).toEqual(sale.body);
+  expect((await sell('cash', crypto.randomUUID(), 5990)).status).toBe(409);
+});
+
+it('serializes a new sale against closing and flags missing tender', async () => {
+  const branchId = 'chomkadong';
+  const path = '/stock/day';
+  const read = () => api('get', path + '?branchId=' + branchId, t.staffAll);
+  const sale = () => api('post', '/stock/sale', t.staffAll, { branchId, lines: [{ variantId, qty: 1 }] });
+  await q('update stock set on_hand = 8 where variant_id = $1 and branch_id = $2', [variantId, branchId]);
+  expect((await sale()).status).toBe(200);
+  const { date, sales } = (await read()).body;
+  const body = { branchId, date, saleCount: sales.length, countedCash: 0, countedQr: 0 };
+  expect((await api('post', path, t.staffAll, body)).status).toBe(400);
+  const [closing, selling] = await Promise.all([
+    api('post', path, t.staffAll, { ...body, note: 'Checked legacy sales separately' }),
+    sale(),
+  ]);
+  expect([closing.status, selling.status].sort()).toEqual([200, 409]);
+  const final = (await read()).body;
+  expect(Boolean(final.closed)).toBe(closing.status === 200);
+  expect(final.sales).toHaveLength(sales.length + Number(selling.status === 200));
+});

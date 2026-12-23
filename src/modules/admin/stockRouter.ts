@@ -1,4 +1,5 @@
-import { saleRequest } from '../../contracts/counter.js';
+import { branchDay } from '../stock/day.js';
+import { saleRequest, dayQuery, closeRequest } from '../../contracts/counter.js';
 import { sql } from 'drizzle-orm';
 import type { UserRow } from '../../db/schema/index.js';
 import { AppError } from '../../lib/errors.js';
@@ -128,12 +129,12 @@ export function adminStockRouter(ctx: AppContext): Router {
       const detail = ids.length
         ? await db.execute<{
             product_id: string; slug: string; name: string; status: string; category: string | null; image: string | null;
-            variant_id: string; sku: string; size: string; color: string; on_hand: number | null; reserved: number | null;
+            variant_id: string; sku: string; price_cents: number; size: string; color: string; on_hand: number | null; reserved: number | null;
             online_buffer: number | null; needs_count: boolean | null;
           }>(sql`
             select p.id as product_id, p.slug, p.name_i18n->>'en' as name, p.status, c.name_i18n->>'en' as category,
               (select i.path from product_images i where i.product_id = p.id order by i.sort, i.id limit 1) as image,
-              v.id as variant_id, v.sku, v.size_label as size, pc.name as color,
+              v.id as variant_id, v.sku, v.price_cents, v.size_label as size, pc.name as color,
               s.on_hand, s.reserved, s.online_buffer, s.needs_count
             from products p
             join variants v on v.product_id = p.id and v.status = 'active'
@@ -153,7 +154,7 @@ export function adminStockRouter(ctx: AppContext): Router {
         const online = Math.max(0, onHand - reserved - (r.online_buffer ?? buffer));
         p.variants.push({
           id: r.variant_id, sku: r.sku, size: r.size, color: r.color, branchId: branch,
-          onHand, reserved, available: onHand - reserved, needsCount: r.needs_count ?? false,
+          priceCents: r.price_cents, onHand, reserved, available: onHand - reserved, needsCount: r.needs_count ?? false,
           low: r.status === 'active' && online >= 1 && online <= 3,
         });
       }
@@ -199,6 +200,19 @@ export function adminStockRouter(ctx: AppContext): Router {
       res.json({ movements: rows.rows });
     },
   );
+
+  router.get('/admin/stock/day', ...staff, validate({ query: dayQuery }), async (req, res) => {
+    const query = dayQuery.parse(req.query);
+    const branch = branchFor(req.user!, query.branchId);
+    await assertBranchExists(db, branch);
+    res.json(await branchDay(db, branch, query.date));
+  });
+
+  router.post('/admin/stock/day', ...staff, validate({ body: closeRequest }), async (req, res) => {
+    const branch = branchFor(req.user!, req.body.branchId);
+    await assertBranchExists(db, branch);
+    res.json(await branchDay(db, branch, req.body.date, { ...req.body, actorId: req.user!.id }));
+  });
 
   router.post(
     '/admin/stock/sale',

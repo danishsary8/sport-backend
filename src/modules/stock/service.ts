@@ -1,3 +1,5 @@
+import type { SaleInput, SaleResult } from '../../contracts/counter.js';
+import { snapshotSale } from './day.js';
 import { randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
@@ -100,8 +102,8 @@ export async function applyMovement(tx: Tx, m: Movement): Promise<StockRow> {
 /** A counter sale: every line succeeds or none do. */
 export async function recordSale(
   db: Db,
-  input: { idempotencyKey?: string; branchId: string; lines: { variantId: string; qty: number }[]; actorUserId?: string | null; note?: string },
-): Promise<{ saleId: string; lines: { variantId: string; onHand: number }[] }> {
+  input: SaleInput,
+): Promise<SaleResult> {
   const saleId = `SALE-${randomUUID().toUpperCase()}`;
   const lines = input.lines;
   try {
@@ -133,14 +135,19 @@ async function holders(db: Db, variantId: string, branchId: string): Promise<str
 
 async function saleTransaction(
   db: Db,
-  input: { idempotencyKey?: string; branchId: string; note?: string; actorUserId?: string | null },
-  lines: { variantId: string; qty: number }[],
+  input: SaleInput,
+  lines: SaleInput['lines'],
   saleId: string,
-): Promise<{ saleId: string; lines: { variantId: string; onHand: number }[] }> {
+): Promise<SaleResult> {
   return db.transaction(async (tx) => {
     const key = input.idempotencyKey?.toLowerCase() ?? randomUUID();
     const branchId = input.branchId;
-    const fingerprint = JSON.stringify([input.note ?? null, lines.map(({ variantId, qty }) => [variantId, qty])]);
+    // Keep the original fingerprint for clients retrying pre-receipt requests.
+    const fingerprint = JSON.stringify([
+      input.note ?? null,
+      lines.map(({ variantId, qty, expectedPriceCents }) => expectedPriceCents === undefined ? [variantId, qty] : [variantId, qty, expectedPriceCents]),
+      ...(input.tender ? [input.tender] : []),
+    ]);
     // Serialize only competing submissions. A rollback releases the key without consuming it.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
     const [saved] = await tx.select().from(counterSales)
@@ -151,8 +158,8 @@ async function saleTransaction(
       }
       return saved.result;
     }
+    const receipt = await snapshotSale(tx, input);
     // Lock every row first, in the shared (variant, branch) order, so sales and orders can't deadlock.
-    for (const line of lines) await assertVariantExists(tx, line.variantId);
     await lockStock(tx, lines.map((l) => ({ variantId: l.variantId, branchId: input.branchId })));
     const result: { variantId: string; onHand: number }[] = [];
     for (const line of lines) {
@@ -167,8 +174,8 @@ async function saleTransaction(
       });
       result.push({ variantId: line.variantId, onHand: row.onHand });
     }
-    const response = { saleId, lines: result };
-    await tx.insert(counterSales).values({ saleId, branchId, key, actorUserId: input.actorUserId, fingerprint, result: response });
+    const response = { saleId, lines: result, receipt };
+    await tx.insert(counterSales).values({ saleId, branchId, key, actorUserId: input.actorUserId, fingerprint, createdAt: new Date(receipt.at), result: response });
     return response;
   });
 }

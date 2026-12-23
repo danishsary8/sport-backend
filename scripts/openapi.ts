@@ -1,4 +1,4 @@
-import { saleRequest, saleResponse } from '../src/contracts/counter.js';
+import { saleRequest, saleResponse, dayQuery, dayResponse, closeRequest } from '../src/contracts/counter.js';
 /**
  * Builds docs/api/openapi.json (OpenAPI 3.1) from the Zod contracts in src/contracts.
  *   npm run contracts:openapi
@@ -26,6 +26,8 @@ const idemHeader = { name: 'Idempotency-Key', required: true, description: 'A UU
 const orderToken = { name: 'X-Order-Token', required: false, description: "A guest's orderAccessToken (members send their bearer token instead)." };
 
 const ROUTES: Route[] = [
+  { method: 'get', path: '/v1/admin/stock/day', summary: 'Counter receipts by Phnom Penh date (default today)', auth: 'staff', query: dayQuery, response: dayResponse },
+  { method: 'post', path: '/v1/admin/stock/day', summary: 'Reconcile and seal a branch day. Explain differences or missing tender in the note.', auth: 'staff', body: closeRequest, response: dayResponse },
   { method: 'post', path: '/v1/admin/stock/sale', summary: 'Record a counter sale. A reused key with different details or staff returns 409.', auth: 'staff', body: saleRequest, response: saleResponse },
   { method: 'get', path: '/v1/catalog/products', summary: 'Product listing (repeat a param for OR)', auth: 'public', query: catalogQuerySchema, response: catalog.productList },
   { method: 'get', path: '/v1/catalog/filters', summary: 'Facets with counts for the current filters', auth: 'public', query: catalogQuerySchema, response: catalog.filters },

@@ -69,3 +69,10 @@ describe('POST /v1/auth/human', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
+
+it('reports an invalid provider secret as unavailable without issuing a pass', async () => {
+  const provider = reply({ success: false, 'error-codes': ['invalid-input-secret'] });
+  const res = await request(app('invalid', provider)).post('/v1/auth/human').send({ token: 'token' }).expect(503);
+  expect(res.body.error.code).toBe('human_check_unavailable');
+  expect(res.body.pass).toBeUndefined();
+});

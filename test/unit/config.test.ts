@@ -72,6 +72,11 @@ describe('loadConfig', () => {
       expect(loadConfig(base).turnstileSecretKey).toBeUndefined();
     });
 
+    it.each(['1x0000000000000000000000000000000AA', '2x0000000000000000000000000000000AA', '3x0000000000000000000000000000000AA'])('disables production signup for test secret %s', (secret) => {
+      expect(loadConfig({ ...prod, PAYMENT_METHODS_CASH_ONLY: 'true', TURNSTILE_SECRET_KEY: secret }).turnstileSecretKey).toBeUndefined();
+      expect(loadConfig({ ...base, TURNSTILE_SECRET_KEY: secret }).turnstileSecretKey).toBe(secret);
+    });
+
     it('requires PayWay credentials in production', () => {
       const issues = issuesFor(prod).join('\n');
       expect(issues).toContain('PAYWAY_MERCHANT_ID');

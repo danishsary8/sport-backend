@@ -70,10 +70,22 @@ describe('CSV export', () => {
     await request(ctx.app).get('/v1/admin/products/export.csv').query({ ids: 'not-an-id' }).set(bearer(admin)).expect(400);
   });
 
+  it('exports mixed prices separately with stable variant IDs', async () => {
+    const { rows } = await q('select id, product_id, price_cents from variants where color_id in (select color_id from variants group by color_id having count(*) > 1) order by color_id, id limit 2');
+    const v = rows[0];
+    try {
+      await q('update variants set price_cents = 1234 where id = $1', [v.id]);
+      const res = await request(ctx.app).get('/v1/admin/products/export.csv').query({ format: 'products', ids: v.product_id }).set(bearer(admin)).expect(200);
+      expect(res.text.split('\r\n').find(l => l.includes(v.id))).toContain(',12.34,');
+    } finally {
+      await q('update variants set price_cents = $1 where id = $2', [v.price_cents, v.id]);
+    }
+  });
+
   it('exports whole products in the new-product import columns', async () => {
     const res = await request(ctx.app).get('/v1/admin/products/export.csv').query({ format: 'products', category: 'boots' }).set(bearer(admin)).expect(200);
     const lines = res.text.replace(/^\uFEFF/, '').trim().split('\r\n');
-    expect(lines[0]).toBe('name,brand,category,colour,colour_hex,sizes,price,compare_at,description,main_photo,hover_photo,slug,status');
+    expect(lines[0]).toBe('name,brand,category,colour,colour_hex,sizes,price,compare_at,description,main_photo,hover_photo,variant_id,slug,status');
     const colours = Number(
       (await q("select count(*)::int as n from product_colors pc join products p on p.id = pc.product_id join categories c on c.id = p.category_id where c.slug = 'boots' and exists (select 1 from variants v where v.color_id = pc.id)")).rows[0].n,
     );
@@ -144,4 +156,11 @@ describe('CSV import', () => {
     const res = await importCsv('sku,price\nX,1\n').expect(400);
     expect(res.body.error.code).toBe('invalid_csv');
   });
+});
+
+it('looks up the exact import slug independently of search ranking', async () => {
+  const slug = (await q('select slug from products order by updated_at, slug desc limit 1')).rows[0].slug;
+  const result = await request(ctx.app).get('/v1/admin/products').query({ slug, pageSize: 1 }).set(bearer(admin)).expect(200);
+  expect(result.body.total).toBe(1);
+  expect(result.body.products[0].slug).toBe(slug);
 });

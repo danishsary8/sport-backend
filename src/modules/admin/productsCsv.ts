@@ -36,35 +36,40 @@ export async function exportProductsCsv(db: Db, where: SQL = sql`true`): Promise
   return `\uFEFF${lines.join('\r\n')}\r\n`;
 }
 
-export const CATALOG_COLUMNS = ['name', 'brand', 'category', 'colour', 'colour_hex', 'sizes', 'price', 'compare_at', 'description', 'main_photo', 'hover_photo', 'slug', 'status'] as const;
+export const CATALOG_COLUMNS = ['name', 'brand', 'category', 'colour', 'colour_hex', 'sizes', 'price', 'compare_at', 'description', 'main_photo', 'hover_photo', 'variant_id', 'slug', 'status'] as const;
 
 /**
- * One row per product colour, in the new-product import columns (sizes joined with "|"), plus slug and status.
- * Price is the lowest size price for that colour; photos are that colour's first two (or the product's).
+ * One row per uniform product, in the new-product import columns (sizes joined with "|"), plus slug and status.
+ * Products with multiple colours or price pairs use individually addressable size rows.
  */
 export async function exportCatalogCsv(db: Db, where: SQL = sql`true`): Promise<string> {
   const rows = await db.execute<{
-    name: string; brand: string; category: string; colour: string; hex: string | null; sizes: string[]; price: number; compare_at: number | null;
+    name: string; brand: string; category: string; colour: string; hex: string | null; variant_id: string | null; sizes: string[]; price: number; compare_at: number | null;
     description: string | null; photos: string[] | null; slug: string; status: string;
   }>(sql`
     select products.name_i18n->>'en' as name, b.name as brand, categories.slug as category, pc.name as colour, pc.swatch_hex as hex,
+      case when complex.product_id is not null then v.id end as variant_id,
       array_agg(v.size_label order by v.size_sort, v.size_label) as sizes,
       min(v.price_cents)::int as price, min(v.compare_at_cents)::int as compare_at,
       products.description_i18n->>'en' as description,
-      (select array_agg(i.path order by (i.color_id = pc.id) desc nulls last, i.sort, i.id) from product_images i
+      (select array_agg(i.path order by i.sort, i.id) from product_images i
         where i.product_id = products.id and (i.color_id is null or i.color_id = pc.id)) as photos,
       products.slug, products.status
     from product_colors pc join products on products.id = pc.product_id join brands b on b.id = products.brand_id
     join categories on categories.id = products.category_id join variants v on v.color_id = pc.id
+    left join (
+      select product_id from variants
+      group by product_id having count(distinct (color_id, price_cents, compare_at_cents)) > 1
+    ) complex on complex.product_id = products.id
     where ${where}
-    group by products.id, b.name, categories.slug, pc.id
-    order by products.slug, pc.sort, pc.name`);
+    group by products.id, b.name, categories.slug, pc.id, case when complex.product_id is not null then v.id end
+    order by products.slug, pc.sort, pc.name, min(v.size_sort), variant_id`);
   const lines = [CATALOG_COLUMNS.join(',')];
   for (const r of rows.rows) {
     lines.push(
       [
         cell(r.name), cell(r.brand), cell(r.category), cell(r.colour), cell(r.hex ?? ''), cell(r.sizes.join('|')), dollars(r.price), dollars(r.compare_at),
-        cell(r.description ?? ''), cell(r.photos?.[0] ?? ''), cell(r.photos?.[1] ?? ''), cell(r.slug), cell(r.status),
+        cell(r.description ?? ''), cell(r.photos?.[0] ?? ''), cell(r.photos?.[1] ?? ''), cell(r.variant_id ?? ''), cell(r.slug), cell(r.status),
       ].join(','),
     );
   }

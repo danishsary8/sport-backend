@@ -59,3 +59,15 @@ describe('system health (admin)', () => {
     expect(snapshot.database.status).toBe('disconnected');
   });
 });
+
+it('summarises bounded anonymous first loads for admins only', async () => {
+  const path = '/v1/admin/system-health/storefront';
+  const sample = { page: 'home', lang: 'km', ms: 830, retries: 1, failed: false };
+  const send = (data: object) => request(ctx.app).post('/v1/storefront/load').send(data);
+  await send({ ...sample, email: 'unwanted' }).expect(400);
+  await send(sample).expect(204);
+  await send({ ...sample, failed: true, ms: 5000 }).expect(204);
+  await request(ctx.app).get(path).expect(401);
+  const res = await request(ctx.app).get(path).set(bearer(admin)).expect(200);
+  expect(res.body.rows).toEqual([{ page: 'home', lang: 'km', visits: 2, failures: 1, retried: 2, p95: 830 }]);
+});

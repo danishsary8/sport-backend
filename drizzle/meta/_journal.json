@@ -169,6 +169,13 @@
       "when": 1796192950297,
       "tag": "0023_stock_alerts",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797954442869,
+      "tag": "0024_counter_sales",
+      "breakpoints": true
     }
   ]
 }

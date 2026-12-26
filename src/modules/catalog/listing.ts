@@ -119,7 +119,7 @@ export async function safetyBuffer(db: Db | import('../../db/exec.js').Tx): Prom
 export function aggregatesCte(buffer: number | SQL = onlineBuffer): SQL {
   return sql`
     vo as (
-      select v.id as variant_id, v.product_id, v.size_label, v.size_sort, v.price_cents, v.compare_at_cents,
+      select v.id as variant_id, v.product_id, v.color_id, v.size_label, v.size_sort, v.price_cents, v.compare_at_cents,
         coalesce(sum(greatest(0, s.on_hand - s.reserved - coalesce(s.online_buffer, ${buffer}))), 0)::int as units
       from variants v
       left join stock s on s.variant_id = v.id
@@ -163,12 +163,19 @@ export function filterConditions(f: CatalogFilters, exclude?: FilterKey): SQL {
 
   if (use('category')) parts.push(sql`base.category_slug = ${f.category}`);
   if (use('brand') && f.brand!.length) parts.push(sql`base.brand_slug in ${f.brand}`);
-  if (use('size') && f.size!.length) {
-    parts.push(sql`exists (select 1 from variants v where v.product_id = base.id and v.status = 'active' and v.size_label in ${f.size})`);
-  }
+  // Match all variant constraints on one active SKU, using the same buffered stock as the card.
+  const variant: SQL[] = [];
+  if (use('size') && f.size!.length) variant.push(sql`vo.size_label in ${f.size}`);
   if (use('color') && f.color!.length) {
     const lowered = f.color!.map((c) => c.toLowerCase());
-    parts.push(sql`exists (select 1 from product_colors pc where pc.product_id = base.id and lower(pc.name) in ${lowered})`);
+    variant.push(sql`vo.color_id in (select id from product_colors where lower(name) in ${lowered})`);
+  }
+  const inStock = use('inStockOnly') && f.inStockOnly;
+  if (variant.length) {
+    if (inStock) variant.push(sql`vo.units > 0`);
+    parts.push(sql`exists (select 1 from vo where vo.product_id = base.id and ${sql.join(variant, sql` and `)})`);
+  } else if (inStock) {
+    parts.push(sql`base.units > 0`);
   }
   if (use('tag') && f.tag!.length) {
     const tagSql: Record<string, SQL> = {
@@ -191,7 +198,6 @@ export function filterConditions(f: CatalogFilters, exclude?: FilterKey): SQL {
   if (use('priceMin')) parts.push(sql`base.price >= ${f.priceMin}`);
   if (use('priceMax')) parts.push(sql`base.price <= ${f.priceMax}`);
   if (use('discount')) parts.push(sql`coalesce(base.discount_pct, 0) >= ${DISCOUNT_BANDS[f.discount!]}`);
-  if (use('inStockOnly') && f.inStockOnly) parts.push(sql`base.units > 0`);
   if (f.q && exclude !== 'q') parts.push(searchCondition(f.q));
   return sql.join(parts, sql` and `);
 }

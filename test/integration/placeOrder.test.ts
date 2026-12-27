@@ -327,6 +327,22 @@ it('recovers a committed guest order only for the original bag without another p
   expect((await q('select count(*)::int as n from orders')).rows[0].n).toBe(1);
 });
 
+it('recovers the original guest purchase after cart merge for the member who signed in', async () => {
+  const agent = await guestWithBag([{ variantId: v.jerseyM, qty: 1 }]);
+  const headers = idem();
+  const placed = await agent.post('/v1/orders').set(headers).send(guestOrder(address)).expect(201);
+  const member = ctx.fake.token({ uid: 'recover-member', phone: '+85512000666' });
+  const other = ctx.fake.token({ uid: 'recover-other', phone: '+85512000667' });
+  await agent.post('/v1/auth/session').set(bearer(member)).expect(200);
+  const recover = () => agent.post('/v1/checkout/recover').set(headers);
+  await recover().set(bearer(member)).expect(200, {
+    status: 'placed', number: placed.body.order.number, orderAccessToken: placed.body.orderAccessToken,
+  });
+  await recover().set(bearer(other)).expect(200, { status: 'missing' });
+  await recover().expect(200, { status: 'missing' });
+  expect((await q('select count(*)::int as n from orders')).rows[0].n).toBe(1);
+});
+
 it('waits for a live claim and releases a checkout abandoned during a restart', async () => {
   const agent = await guestWithBag([{ variantId: v.jerseyM, qty: 1 }]);
   const headers = idem();

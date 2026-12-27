@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
-import { stock, stockMovements, variants, type StockRow } from '../../db/schema/index.js';
+import { counterSales, stock, stockMovements, variants, type StockRow } from '../../db/schema/index.js';
 import { AppError } from '../../lib/errors.js';
 import { lockStock } from './locking.js';
 
@@ -100,9 +100,9 @@ export async function applyMovement(tx: Tx, m: Movement): Promise<StockRow> {
 /** A counter sale: every line succeeds or none do. */
 export async function recordSale(
   db: Db,
-  input: { branchId: string; lines: { variantId: string; qty: number }[]; actorUserId?: string | null; note?: string },
+  input: { idempotencyKey?: string; branchId: string; lines: { variantId: string; qty: number }[]; actorUserId?: string | null; note?: string },
 ): Promise<{ saleId: string; lines: { variantId: string; onHand: number }[] }> {
-  const saleId = `SALE-${randomUUID().slice(0, 8).toUpperCase()}`;
+  const saleId = `SALE-${randomUUID().toUpperCase()}`;
   const lines = input.lines;
   try {
     return await saleTransaction(db, input, lines, saleId);
@@ -133,11 +133,24 @@ async function holders(db: Db, variantId: string, branchId: string): Promise<str
 
 async function saleTransaction(
   db: Db,
-  input: { branchId: string; note?: string; actorUserId?: string | null },
+  input: { idempotencyKey?: string; branchId: string; note?: string; actorUserId?: string | null },
   lines: { variantId: string; qty: number }[],
   saleId: string,
 ): Promise<{ saleId: string; lines: { variantId: string; onHand: number }[] }> {
   return db.transaction(async (tx) => {
+    const key = input.idempotencyKey?.toLowerCase() ?? randomUUID();
+    const branchId = input.branchId;
+    const fingerprint = JSON.stringify([input.note ?? null, lines.map(({ variantId, qty }) => [variantId, qty])]);
+    // Serialize only competing submissions. A rollback releases the key without consuming it.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+    const [saved] = await tx.select().from(counterSales)
+      .where(and(eq(counterSales.branchId, branchId), eq(counterSales.key, key)));
+    if (saved) {
+      if (saved.actorUserId !== (input.actorUserId ?? null) || saved.fingerprint !== fingerprint) {
+        throw new AppError('sale_key_conflict', 409, 'This key already belongs to a different sale.');
+      }
+      return saved.result;
+    }
     // Lock every row first, in the shared (variant, branch) order, so sales and orders can't deadlock.
     for (const line of lines) await assertVariantExists(tx, line.variantId);
     await lockStock(tx, lines.map((l) => ({ variantId: l.variantId, branchId: input.branchId })));
@@ -154,7 +167,9 @@ async function saleTransaction(
       });
       result.push({ variantId: line.variantId, onHand: row.onHand });
     }
-    return { saleId, lines: result };
+    const response = { saleId, lines: result };
+    await tx.insert(counterSales).values({ saleId, branchId, key, actorUserId: input.actorUserId, fingerprint, result: response });
+    return response;
   });
 }
 
@@ -219,7 +234,7 @@ export async function restockStock(
   db: Db,
   input: { branchId: string; lines: { variantId: string; qty: number }[]; note?: string; actorUserId?: string | null },
 ): Promise<{ refId: string; sizes: number; units: number }> {
-  const refId = `RESTOCK-${randomUUID().slice(0, 8).toUpperCase()}`;
+  const refId = `RESTOCK-${randomUUID().toUpperCase()}`;
   const byVariant = new Map<string, number>();
   for (const l of input.lines) byVariant.set(l.variantId, (byVariant.get(l.variantId) ?? 0) + l.qty);
   await db.transaction(async (tx) => {
@@ -244,7 +259,7 @@ export async function transferStock(
   db: Db,
   input: { variantId: string; from: string; to: string; qty: number; actorUserId?: string | null },
 ): Promise<{ refId: string }> {
-  const refId = `XFER-${randomUUID().slice(0, 8).toUpperCase()}`;
+  const refId = `XFER-${randomUUID().toUpperCase()}`;
   await db.transaction(async (tx) => {
     await assertVariantExists(tx, input.variantId);
     // Lock both rows in the shared order, then apply out before in.

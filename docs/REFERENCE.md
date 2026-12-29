@@ -234,7 +234,18 @@ all outstanding flags up to that event. Clearing a flag records no payout. The q
 recognizes the existing system event text for return approvals, paid cancellations,
 late payments, recorded refunds and clearances. Preserve these formats when changing
 event writers. Unknown payment amounts and duplicate-payment investigations are
-outside these figures. Review those separately in the order queue.
+outside these figures. The admin sales report includes them in
+`refundActivity.exceptions` alongside unmatched returns. It uses the same store and
+Phnom Penh date filters as refund activity. Open flags use their creation date and
+unmatched returns use their approval date. A later clearance or recorded refund
+closes earlier flags even if the order is flagged again.
+
+Each row links to `orderNumber`. The `kind` is `duplicate_payment`, `unknown_refund`
+or `unmatched_return`. The nullable fields are `attempt`, `paymentCents` and
+`returnNumber`. Only a matching approved duplicate attempt supplies the payment
+record's USD amount. It is a reference for investigation and does not establish
+the payout owed. The admin report response uses a handwritten storefront type
+and requires no generated API type changes.
 
 ### Admin health metrics
 

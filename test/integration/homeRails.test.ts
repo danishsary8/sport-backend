@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Database } from '../../src/db/client.js';
 import { seed } from '../../src/db/seed/index.js';
 import { recordSale } from '../../src/modules/stock/service.js';
@@ -49,6 +49,44 @@ describe('newest', () => {
 });
 
 describe('home page rails', () => {
+  it('shares one menu snapshot and resolves collection rails in bulk', async () => {
+    const { menu } = await import('../../src/modules/catalog/browse.js');
+    const { railPages, catalogQuerySchema } = await import('../../src/modules/catalog/listing.js');
+    const execute = vi.spyOn(database.db, 'execute');
+    try {
+      const data = await menu(database.db, 'km');
+      expect(data.categories.length).toBeGreaterThan(0);
+      expect(execute.mock.calls).toHaveLength(1);
+      execute.mockClear();
+      const pages = await railPages(database.db, ['football-boots', 'missing-rail', 'football-boots'].map(
+        (collection) => catalogQuerySchema.parse({ collection, page: '1', pageSize: '12' }),
+      ));
+      expect(execute.mock.calls).toHaveLength(2);
+      expect(pages[0]!.length).toBeGreaterThan(0);
+      expect(pages[1]).toEqual([]);
+      expect(pages[2]).toEqual(pages[0]);
+    } finally {
+      execute.mockRestore();
+    }
+  });
+
+  it('reads seeded rails in one product query and matches listing order', async () => {
+    const { home } = await import('../../src/modules/catalog/browse.js');
+    const execute = vi.spyOn(database.db, 'execute');
+    try {
+      const sections = await home(database.db, 'en', '/assets/');
+      const rails = sections.filter((s) => s.type === 'product_rail');
+      expect(rails.length).toBeGreaterThanOrEqual(2);
+      expect(execute.mock.calls.length).toBeLessThanOrEqual(2);
+      for (const { payload } of rails) {
+        const expected = await slugs(payload.query as Record<string, string>);
+        expect((payload.products as { slug: string }[]).map((p) => p.slug)).toEqual(expected.slice(0, 12));
+      }
+    } finally {
+      execute.mockRestore();
+    }
+  });
+
   it('shows Best sellers above the categories and New arrivals below', async () => {
     const home = (await request(memberApp(database).app).get('/v1/catalog/home').expect(200)).body.sections;
     const titles = home.map((s: { type: string; payload: { title: string } }) => `${s.type}:${s.payload.title}`);

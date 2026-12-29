@@ -1,3 +1,4 @@
+import { saleRequest } from '../../contracts/counter.js';
 import { sql } from 'drizzle-orm';
 import type { UserRow } from '../../db/schema/index.js';
 import { AppError } from '../../lib/errors.js';
@@ -202,17 +203,11 @@ export function adminStockRouter(ctx: AppContext): Router {
   router.post(
     '/admin/stock/sale',
     ...staff,
-    validate({
-      body: z.object({
-        branchId: branchId.optional(),
-        lines: z.array(z.object({ variantId: uuid, qty: z.number().int().min(1).max(999) })).min(1).max(50),
-        note: z.string().trim().max(200).optional(),
-      }),
-    }),
+    validate({ body: saleRequest }),
     async (req, res) => {
       const branch = branchFor(req.user!, req.body.branchId);
       await assertBranchExists(db, branch);
-      const result = await recordSale(db, { branchId: branch, lines: req.body.lines, note: req.body.note, actorUserId: req.user!.id });
+      const result = await recordSale(db, { ...req.body, branchId: branch, actorUserId: req.user!.id });
       ctx.logger.info({ saleId: result.saleId, branchId: branch, actorId: req.user!.id }, 'Counter sale recorded');
       res.json(result);
     },

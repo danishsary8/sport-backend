@@ -1,3 +1,4 @@
+import { mergedGuestScope } from './recoveryCookie.js';
 import { asc, eq } from 'drizzle-orm';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
@@ -110,7 +111,11 @@ export function checkoutRouter(ctx: AppContext): Router {
     const scope = owner.kind === 'member' ? `user:${owner.userId}` : owner.token ? `guest:${owner.token}` : null;
     const key = req.get('idempotency-key')?.trim();
     if (!key || key.length > 64) throw new AppError('idempotency_key_required', 400, 'Missing order key');
-    const claim = scope ? await recoverCheckout(db, scope, key) : undefined;
+    let claim = scope ? await recoverCheckout(db, scope, key) : undefined;
+    if (!claim && owner.kind === 'member') {
+      const guestScope = mergedGuestScope(req, owner.userId, ctx.config);
+      if (guestScope) claim = await recoverCheckout(db, guestScope, key);
+    }
     if (!claim) return void res.json({ status: 'missing' });
     if (!claim.response) return void res.json({ status: 'processing' });
     const { order, orderAccessToken } = claim.response as PlacedOrder;

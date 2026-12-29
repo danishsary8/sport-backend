@@ -77,17 +77,21 @@ export type FilterKey = keyof CatalogFilters;
 
 /** Merges a collection's saved rule under the explicit params (explicit params win). */
 export async function resolveFilters(db: Db, query: CatalogQuery): Promise<CatalogFilters> {
+  if (!query.collection) return mergeFilters(query);
+  const result = await db.execute<{ rule: unknown }>(
+    sql`select rule from collections where slug = ${query.collection} and active`,
+  );
+  if (!result.rows[0]) throw new AppError('not_found', 404, 'Collection not found');
+  return mergeFilters(query, result.rows[0].rule);
+}
+
+function mergeFilters(query: CatalogQuery, rule?: unknown): CatalogFilters {
   const { collection, sort: _s, page: _p, pageSize: _ps, lang: _l, ...explicit } = query;
   if (!collection) return explicit;
-  const result = await db.execute<{ rule: unknown }>(
-    sql`select rule from collections where slug = ${collection} and active`,
-  );
-  const row = result.rows[0];
-  if (!row) throw new AppError('not_found', 404, 'Collection not found');
   // A saved rule with a bad field (e.g. a typo in the admin) shouldn't break the page: skip that field.
   const merged: Record<string, unknown> = {};
   const shape = catalogFilterShape as Record<string, z.ZodType>;
-  for (const [key, value] of Object.entries((row.rule as Record<string, unknown>) ?? {})) {
+  for (const [key, value] of Object.entries((rule as Record<string, unknown>) ?? {})) {
     const parsed = shape[key]?.safeParse(value);
     if (parsed?.success && parsed.data !== undefined) merged[key] = parsed.data;
   }
@@ -263,22 +267,40 @@ export const cardColumns = sql`
 
 type PageOptions = { sort: CatalogQuery['sort']; page: number; pageSize: number };
 
-function pageQuery(filters: CatalogFilters, opts: PageOptions, includeTotal: boolean) {
+function pageSelect(filters: CatalogFilters, opts: PageOptions, includeTotal: boolean) {
   return sql`
-    with ${aggregatesCte()}
     select ${cardColumns}${includeTotal ? sql`, (count(*) over ())::int as total` : sql``}
     from base where ${filterConditions(filters)}
     order by ${orderBy(opts.sort, filters.q)}
     limit ${opts.pageSize} offset ${(opts.page - 1) * opts.pageSize}`;
 }
 
-/** Home rails have no pagination and need no total. */
-export function productPage(db: Db, filters: CatalogFilters, opts: PageOptions) {
-  return db.execute<ListedRow>(pageQuery(filters, opts, false));
+/** One shared stock/pricing snapshot for all rails. Missing collections stay empty. */
+export async function railPages(db: Db, queries: CatalogQuery[]): Promise<ListedRow[][]> {
+  if (!queries.length) return [];
+  const slugs = [...new Set(queries.flatMap((q) => q.collection ? [q.collection] : []))];
+  const rules = new Map<string, unknown>();
+  if (slugs.length) {
+    const result = await db.execute<{ slug: string; rule: unknown }>(
+      sql`select slug, rule from collections where active and slug = any(${sql.param(slugs)}::text[])`,
+    );
+    for (const row of result.rows) rules.set(row.slug, row.rule);
+  }
+
+  const pages = queries.map((query) => {
+    if (query.collection && !rules.has(query.collection)) return sql`'[]'::json`;
+    const filters = mergeFilters(query, query.collection ? rules.get(query.collection) : undefined);
+    // Aggregate directly over the sorted, limited subquery so each rail keeps its own order.
+    return sql`(select coalesce(json_agg(card), '[]'::json) from (${pageSelect(filters, query, false)}) card)`;
+  });
+  const result = await db.execute<{ pages: ListedRow[][] }>(
+    sql`with ${aggregatesCte()} select array_to_json(array[${sql.join(pages, sql`, `)}]) as pages`,
+  );
+  return result.rows[0]!.pages;
 }
 
 export async function listProducts(db: Db, filters: CatalogFilters, opts: PageOptions) {
-  const { rows } = await db.execute<ListedRow & { total: number }>(pageQuery(filters, opts, true));
+  const { rows } = await db.execute<ListedRow & { total: number }>(sql`with ${aggregatesCte()} ${pageSelect(filters, opts, true)}`);
   if (rows.length || opts.page === 1) return { rows, total: rows[0]?.total ?? 0 };
 
   // An offset past the last page leaves no row carrying the window count.

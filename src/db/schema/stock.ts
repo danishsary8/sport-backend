@@ -1,5 +1,6 @@
+import type { SaleResult } from '../../contracts/counter.js';
 import { sql } from 'drizzle-orm';
-import { bigserial, boolean, check, index, integer, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bigserial, jsonb, boolean, check, index, integer, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { branches } from './branches.js';
 import { variants } from './catalog.js';
 import { users } from './users.js';
@@ -51,3 +52,13 @@ export const stockMovements = pgTable(
 );
 
 export type StockRow = typeof stock.$inferSelect;
+
+export const counterSales = pgTable('counter_sales', {
+  saleId: text('sale_id').notNull().unique(),
+  branchId: text('branch_id').notNull().references(() => branches.id),
+  key: uuid('request_key').notNull(),
+  fingerprint: text('fingerprint').notNull(),
+  actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+  result: jsonb('result').$type<SaleResult>().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [primaryKey({ columns: [t.branchId, t.key] })]);

@@ -1,3 +1,4 @@
+import { retainGuestCheckout } from '../checkout/recoveryCookie.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { AppError } from '../../lib/errors.js';
@@ -22,7 +23,10 @@ export function authRouter(ctx: AppContext): Router {
     const token = raw ? verify(raw, ctx.config.cookieSecret) : null;
     let cartMerged: { mergedLines: number; cappedLines: number } | undefined;
     if (raw) {
-      if (token) cartMerged = (await mergeGuestCart(ctx.database.db, token, req.user!.id)) ?? undefined;
+      if (token) {
+        cartMerged = (await mergeGuestCart(ctx.database.db, token, req.user!.id)) ?? undefined;
+        retainGuestCheckout(res, req.user!.id, token, ctx.config);
+      }
       clearCartCookie(res, ctx.config);
     }
     res.json({ user: toUserView(req.user!), created: req.userCreated === true, ...(cartMerged ? { cartMerged } : {}) });

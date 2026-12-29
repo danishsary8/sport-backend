@@ -53,3 +53,16 @@ test('reports the catalog duration separately from total request time', async ()
   await probe('/products', 'catalog', async () => response, (ms) => durations.push(ms));
   assert.deepEqual(durations, [18.2]);
 });
+
+test('captures safe throttling evidence without copying provider header values', async () => {
+  const reply = async () => new Response('upstream detail', {
+    status: 429,
+    headers: { 'Retry-After': '45', 'cf-ray': 'sensitive-value', 'RateLimit-Limit': '300' },
+  });
+  await assert.rejects(probe('/ready', 'ready', reply), error => {
+    assert.equal(error.message, 'HTTP 429');
+    assert.deepEqual(error.throttle, { delayMs: 45000, signals: ['cf-ray', 'ratelimit-limit'] });
+    assert.equal(typeof error.elapsedMs, 'number');
+    return true;
+  });
+});

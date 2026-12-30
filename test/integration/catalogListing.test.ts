@@ -231,3 +231,37 @@ describe('national teams by continent, and seasons', () => {
     }
   });
 });
+
+it('matches size, colour and sellable units on one active variant across listing and facets', async () => {
+  const slug = 'adidas-f50-elite-messi-signature-edition-fg';
+  await setProductStock(database, slug, 10);
+  await database.pool.query(
+    `with col as (insert into product_colors (product_id, name)
+       select id, 'TestBlue' from products where slug = $1 returning id, product_id)
+     update variants v set color_id = col.id, size_label = 'Test42'
+     from col where v.product_id = col.product_id and v.size_label = 'EU 42'`, [slug]);
+  await database.pool.query(
+    `update stock s set on_hand = 3, reserved = 2, online_buffer = 1
+     from variants v where v.id = s.variant_id and v.size_label = 'Test42'`);
+  const check = async (query: string, total: number) => {
+    const result = await facets(query);
+    expect((await list(query)).body.total).toBe(total);
+    expect(result.body.total).toBe(total);
+    return result;
+  };
+  const query = '?size=Test42&color=TESTBLUE';
+  const options = (res: Awaited<ReturnType<typeof check>>, key: string) =>
+    res.body.facets.find((f: { key: string }) => f.key === key).options;
+  const all = await check(query, 1);
+  expect(options(all, 'inStockOnly')[0].count).toBe(0);
+  expect(options(all, 'size')).toHaveLength(1);
+  expect(options(all, 'color')).toHaveLength(1);
+  await check('?size=EU+41&color=testblue', 0);
+  await check('?size=Test42&inStockOnly=true', 0);
+  const filtered = await check(query + '&inStockOnly=true', 0);
+  for (const key of ['size', 'color']) {
+    expect(options(filtered, key)).toEqual([expect.objectContaining({ selected: true, count: 0 })]);
+  }
+  await setProductStock(database, slug, 5, 'Test42');
+  await check(query + '&size=EU+41&inStockOnly=true', 1);
+});

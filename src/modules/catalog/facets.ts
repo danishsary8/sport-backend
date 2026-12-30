@@ -63,9 +63,20 @@ interface FacetRow extends Record<string, unknown> {
   d: number;
   season: string | null;
   continent: string | null;
-  units: number;
-  sizes: { label: string; sort: number }[] | null;
-  colors: string[] | null;
+  variants: FacetVariant[];
+}
+
+interface FacetVariant {
+  label: string;
+  sort: number;
+  color: string;
+  available: boolean;
+}
+
+function matchesVariant(v: FacetVariant, f: CatalogFilters, exclude?: FilterKey): boolean {
+  return (exclude === 'size' || !f.size?.length || f.size.includes(v.label))
+    && (exclude === 'color' || !f.color?.length || f.color.some((c) => c.toLowerCase() === v.color.toLowerCase()))
+    && (exclude === 'inStockOnly' || !f.inStockOnly || v.available);
 }
 
 const truthy = (v: unknown) => v === true || v === 'true';
@@ -102,11 +113,6 @@ function matches(r: FacetRow, f: CatalogFilters, exclude?: FilterKey): boolean {
   const use = (key: FilterKey) => key !== exclude && f[key] !== undefined;
   if (use('category') && r.category_slug !== f.category) return false;
   if (use('brand') && f.brand!.length && !f.brand!.includes(r.brand_slug)) return false;
-  if (use('size') && f.size!.length && !(r.sizes ?? []).some((s) => f.size!.includes(s.label))) return false;
-  if (use('color') && f.color!.length) {
-    const wanted = f.color!.map((c) => c.toLowerCase());
-    if (!(r.colors ?? []).some((c) => wanted.includes(c.toLowerCase()))) return false;
-  }
   if (use('tag') && f.tag!.length && !tagsOf(r).some((t) => (f.tag as string[]).includes(t))) return false;
   for (const key of ['league', 'surface', 'kitType', 'garmentType'] as const) {
     if (use(key) && f[key]!.length && !f[key]!.includes(text(r.attributes?.[key]) ?? '\u0000')) return false;
@@ -116,8 +122,7 @@ function matches(r: FacetRow, f: CatalogFilters, exclude?: FilterKey): boolean {
   if (use('priceMin') && r.price < f.priceMin!) return false;
   if (use('priceMax') && r.price > f.priceMax!) return false;
   if (use('discount') && r.d < DISCOUNT_BANDS[f.discount!]!) return false;
-  if (use('inStockOnly') && f.inStockOnly && r.units <= 0) return false;
-  return true;
+  return r.variants.some((v) => matchesVariant(v, f, exclude));
 }
 
 const collator = new Intl.Collator('en');
@@ -148,10 +153,15 @@ export async function buildFacets(db: Db, f: CatalogFilters, lang: Lang, buffer?
     db.execute<FacetRow>(sql`
       with ${cte}
       select base.id, base.category_slug, base.brand_slug, base.brand_name, base.attributes, base.flags, base.price, base.season, base.continent,
-        coalesce(base.discount_pct, 0) as d, base.units,
-        (select json_agg(json_build_object('label', v.size_label, 'sort', v.size_sort)) from variants v where v.product_id = base.id and v.status = 'active') as sizes,
-        (select array_agg(pc.name order by pc.sort) from product_colors pc where pc.product_id = base.id) as colors
-      from base where ${qOk}`),
+        coalesce(base.discount_pct, 0) as d, choices.variants
+      from base join (
+        select vo.product_id, json_agg(json_build_object(
+          'label', vo.size_label, 'sort', vo.size_sort, 'color', pc.name, 'available', vo.units > 0
+        ) order by pc.sort) as variants
+        from vo join product_colors pc on pc.id = vo.color_id
+        group by vo.product_id
+      ) choices on choices.product_id = base.id
+      where ${qOk}`),
     db.execute<{ slug: string; name: { en: string; km?: string }; sort: number }>(sql`select slug, name_i18n as name, sort from categories order by sort`),
   ]);
   const rows = productRows.rows;
@@ -160,7 +170,8 @@ export async function buildFacets(db: Db, f: CatalogFilters, lang: Lang, buffer?
   for (const r of rows) {
     if (!matches(r, f, 'size')) continue;
     const seen = new Set<string>();
-    for (const s of r.sizes ?? []) {
+    for (const s of r.variants) {
+      if (!matchesVariant(s, f, 'size')) continue;
       const e = sizeCounts.get(s.label) ?? { count: 0, sort: s.sort };
       if (!seen.has(s.label)) e.count += 1;
       e.sort = Math.min(e.sort, s.sort);
@@ -190,7 +201,14 @@ export async function buildFacets(db: Db, f: CatalogFilters, lang: Lang, buffer?
 
   const priceList = rows.filter((r) => matches(r, { ...f, priceMin: undefined, priceMax: undefined })).map((r) => r.price);
   const discounts = rows.filter((r) => matches(r, f, 'discount')).map((r) => r.d);
-  const colorOptions = countBy(rows, f, 'color', (r) => [...new Map((r.colors ?? []).map((c) => [c.toLowerCase(), c])).entries()].map(([value, label]) => ({ value, label })));
+  const colorOptions = countBy(rows, f, 'color', (r) => {
+    const colors = new Map<string, string>();
+    for (const v of r.variants) {
+      if (matchesVariant(v, f, 'color')) colors.set(v.color.toLowerCase(), v.color);
+    }
+    return [...colors].map(([value, label]) => ({ value, label }));
+  });
+  const stockFilters = { ...f, inStockOnly: true };
   const tagOptions = Object.keys(TAG_LABELS)
     .map((t) => ({ value: t, label: TAG_LABELS[t]!, count: rows.filter((r) => matches(r, f, 'tag') && tagsOf(r).includes(t)).length }))
     .filter((o) => o.count > 0 || ((f.tag ?? []) as string[]).includes(o.value));
@@ -258,7 +276,7 @@ export async function buildFacets(db: Db, f: CatalogFilters, lang: Lang, buffer?
       key: 'inStockOnly',
       label: 'Availability',
       type: 'checkbox',
-      options: [{ value: 'true', label: 'In stock', count: rows.filter((r) => matches(r, f, 'inStockOnly') && r.units > 0).length, selected: f.inStockOnly === true }],
+      options: [{ value: 'true', label: 'In stock', count: rows.filter((r) => matches(r, stockFilters)).length, selected: f.inStockOnly === true }],
     },
   ];
   const facets = all.filter((facet) => facet.type !== 'checkbox' || (facet.options?.length ?? 0) > 0);

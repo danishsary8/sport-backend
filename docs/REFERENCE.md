@@ -90,7 +90,16 @@ Customers sign in on the frontend with Firebase (phone number + SMS code, or Goo
 | `GET /v1/admin/stock/list?view=all\|low\|out\|count&category=&q=&page=` | staff, admin | The stock screen: products with every size at one branch, filter counts, product photo |
 | `GET /v1/admin/stock/lookup?q=`, `GET /v1/admin/stock?productId=`, `GET /v1/admin/stock/movements?variantId=` | staff, admin | Real stock numbers and history |
 | `POST /v1/admin/stock/sale`, `/stock/adjust`, `/stock/count`, `/stock/restock`, `/stock/transfer` | staff, admin | Counter sales, deliveries to many sizes at once, corrections by a difference or by the counted number (clears "needs count"), branch transfers (branch-scoped staff: own branch only) |
+| `GET/POST /v1/admin/stock/day` | staff, admin | Review counter receipts and permanently close one branch day |
 | `GET/POST /v1/admin/products`, `GET/PATCH /v1/admin/products/:id`, `POST /v1/admin/products/:id/variants`, `PUT /v1/admin/products/:id/variants/:variantId` | admin | Product management and prices |
+
+**Counter receipts and daily close**
+
+Apply migrations 0024 and 0025 before deploying the API, then deploy the stock screen. Send one UUID in `idempotencyKey` per sale, a `cash` or `qr` tender and each line’s `expectedPriceCents`. Repeat the identical request as the same staff member after an uncertain response. The branch and key identify one recorded sale. A changed payload or operator returns 409. A matching replay returns the original receipt and original stock counts even after closing. Unkeyed legacy requests create a new sale each time.
+
+Use `GET /v1/admin/stock/day?branchId=sensok&date=2026-12-22` for one Phnom Penh calendar day. Omitting the date selects today. Count cash excluding float and verify QR against the bank. POST the branch, date, displayed `saleCount`, `countedCash` and `countedQr` in integer US cents. A signed difference equals counted minus expected. A note is mandatory for differences or incomplete receipts. Refresh and recount if sales changed. Closing permanently blocks new counter sales for that branch and date. Online orders and pickup payments are separate.
+
+Receipts begin with migration 0024. Earlier movement-only sales need separate reconciliation. Sales without a price snapshot or tender appear as incomplete and are excluded from tender totals. No historical amounts are inferred from today's catalog.
 
 Stock rules: customers only ever see `ok`, `low` (with 1–3 left) or `out`. The website holds back a safety buffer (setting `online_safety_buffer`, default 1 per size per branch) so a unit just sold in a shop isn't sold online too. Every stock change is recorded in `stock_movements`.
 

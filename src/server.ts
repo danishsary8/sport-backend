@@ -30,7 +30,7 @@ export async function start(env: NodeJS.ProcessEnv = process.env, hooks: { onDat
   const config = loadConfig(env);
   const logger = createLogger(config);
   if (config.nodeEnv === 'production' && !config.turnstileSecretKey) {
-    logger.error('TURNSTILE_SECRET_KEY is missing. Account verification and new registrations are unavailable.');
+    logger.error('TURNSTILE_SECRET_KEY is missing or a development key. Account verification and new registrations are unavailable.');
   }
   const database = createDb(config, (err) => logger.error({ err }, 'Postgres pool error'));
   hooks.onDatabase?.(database);

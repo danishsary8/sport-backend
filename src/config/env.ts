@@ -282,6 +282,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     jobsEnabled: e.JOBS_ENABLED ?? true,
     trustProxyHops: e.TRUST_PROXY_HOPS,
     authTestMode: e.AUTH_TEST_MODE ?? false,
-    turnstileSecretKey: e.TURNSTILE_SECRET_KEY,
+    // Cloudflare development secrets must never enable signup on a live shop.
+    turnstileSecretKey: e.NODE_ENV === 'production' && /^[123]x0+AA$/.test(e.TURNSTILE_SECRET_KEY ?? '')
+      ? undefined : e.TURNSTILE_SECRET_KEY,
   };
 }

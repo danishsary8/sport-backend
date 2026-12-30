@@ -174,3 +174,13 @@ describe('menu, collections and home', () => {
     expect(broken.body.products.every((p: { category: string }) => p.category === 'boots')).toBe(true);
   });
 });
+
+it('bounds edge caching to public browsing and keeps details live', async () => {
+  for (const path of ['home?lang=en', 'products?pageSize=24&lang=km']) {
+    const res = await request(app).get('/v1/catalog/' + path).expect(200);
+    expect(res.headers['vercel-cdn-cache-control']).toBe('public, s-maxage=15');
+    expect(res.headers['server-timing']).toContain('catalog;dur=');
+  }
+  expect((await detail(JERSEY)).headers['vercel-cdn-cache-control']).toBeUndefined();
+  expect((await request(app).get('/v1/catalog/products?pageSize=9999')).headers['vercel-cdn-cache-control']).toBeUndefined();
+});
